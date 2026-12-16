@@ -144,6 +144,28 @@ export function AlchemyTreasuryView({
               </div>
             </div>
 
+            {/* Four-Tier 天地玄黄 Reference Strip */}
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              {(['黄阶', '玄阶', '地阶', '天阶'] as const).map((tierKey) => {
+                const meta = ARTIFACT_RARITY_META[tierKey];
+                return (
+                  <div
+                    key={tierKey}
+                    className="rounded-lg bg-white/70 border px-3 py-2 space-y-0.5"
+                    style={{ borderColor: `${meta.borderHex}65` }}
+                  >
+                    <div className="font-serif font-bold flex items-center justify-between gap-2">
+                      <span style={{ color: meta.colorHex }}>{meta.tierLabel}</span>
+                      <span className="font-mono text-[11px] text-[#645C50] tabular-nums">
+                        倍率 ×{meta.multiplier}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#595146] leading-snug">{meta.effectSummary}</p>
+                  </div>
+                );
+              })}
+            </div>
+
             <div className="grid md:grid-cols-3 gap-4">
               {FORGE_TIERS.map((tier) => {
                 const locked = forgeLevel < tier.minForgeLevel;

@@ -10,7 +10,47 @@ export type SectTitle = 'saint_son' | 'saint_daughter' | 'elder'; // 圣子 / �
 
 export type ArtifactCategory = 'weapon' | 'armor' | 'treasure'; // 法兵 / 法衣 / 法宝
 
-export type ArtifactRarity = '凡品' | '灵品' | '宝品' | '仙品';
+export type ArtifactRarity = '黄阶' | '玄阶' | '地阶' | '天阶';
+
+export type SpecialDestinyId =
+  | 'heaven_chosen'
+  | 'underdog'
+  | 'broken_engagement'
+  | 'sign_in_blessed'
+  | 'transmigrator'
+  | 'system_host'
+  | 'ancient_reincarnate'
+  | 'reborn_emperor'
+  | 'hidden_boss'
+  | 'revenge_returner'
+  | 'supreme_bone'
+  | 'chaos_body'
+  | 'innate_sword_embryo'
+  | 'alchemy_saint_reborn'
+  | 'lucky_koi'
+  | 'femme_fatale'
+  | 'ice_fairy'
+  | 'celestial_cauldron'
+  | 'ruthless_dao'
+  | 'rebel_bone'
+  | 'demonic_seed'
+  | 'steady_old_six'
+  | 'lone_star'
+  | 'villain_heir';
+
+export interface SpecialDestinyConfig {
+  id: SpecialDestinyId;
+  name: string;
+  colorHex: string;
+  summary: string;
+  eventAffinityText: string;
+  powerMult?: number;
+  cultivationMult?: number;
+  breakthroughBonus?: number;
+  prestigeBonus?: number;
+  yieldMult?: number;
+  lifespanBonus?: number;
+}
 
 export type RootGrade = '天灵根' | '单灵根' | '双灵根' | '三灵根' | '伪灵根';
 
@@ -19,7 +59,21 @@ export type RealmIndex = 0 | 1 | 2 | 3 | 4 | 5;
 
 export type SeasonIndex = 0 | 1 | 2 | 3; // 春 夏 秋 冬
 
-export type NavTab = 'map' | 'disciples' | 'alchemy' | 'expedition';
+export type NavTab = 'map' | 'disciples' | 'alchemy' | 'expedition' | 'ascension';
+
+export interface PortraitDNA {
+  faceShape: number;    // 0..3
+  skinTone: number;     // 0..3
+  eyeStyle: number;     // 0..5
+  mouthStyle: number;   // 0..3
+  hairStyle: number;    // 0..7 (distinct male & female sets -> 16 styles)
+  hairColor: number;    // 0..5
+  robeStyle: number;    // 0..5
+  primaryColor: number; // 0..7
+  accentColor: number;  // 0..5
+  accessory: number;    // 0..6
+  bgPattern: number;    // 0..4
+}
 
 export type GameSpeed = 0 | 1 | 2;
 
@@ -86,6 +140,13 @@ export interface Artifact {
   smeltValue: number;
 }
 
+export interface DiscipleLifeEvent {
+  id: string;
+  year: number;
+  season: SeasonIndex;
+  text: string;
+}
+
 export interface Disciple {
   id: string;
   name: string;
@@ -105,12 +166,15 @@ export interface Disciple {
   power: number;
   assignedBuilding: BuildingId | 'meditate';
   traits: DiscipleTrait[];
+  specialDestiny?: SpecialDestinyId | null;
   equipment: Artifact[]; // Max 3 equipped artifacts
   partnerId?: string;
   partnerName?: string;
   injuredSeasons: number;
   joinedYear: number;
   biography: string;
+  lifeEvents: DiscipleLifeEvent[];
+  portrait?: PortraitDNA;
 }
 
 export interface CandidateRecruit {
@@ -118,13 +182,17 @@ export interface CandidateRecruit {
   name: string;
   gender: '男' | '女';
   classType: DiscipleClass;
+  hasSpiritRoot: boolean;
+  tested: boolean;
   rootGrade: RootGrade;
   element: '金' | '木' | '水' | '火' | '土';
   age: number;
   maxAge: number;
   traits: DiscipleTrait[];
+  specialDestiny?: SpecialDestinyId | null;
   recruitCost: number;
   intro: string;
+  portrait?: PortraitDNA;
 }
 
 export interface SectResources {
@@ -148,6 +216,7 @@ export interface ChronicleEntry {
   year: number;
   season: SeasonIndex;
   category: 'SECT' | 'BREAKTHROUGH' | 'ROMANCE' | 'EXPEDITION' | 'CRISIS' | 'FORGE';
+  importance?: 'major' | 'minor';
   text: string;
 }
 
@@ -159,22 +228,46 @@ export interface SectEventChoice {
   costHerbs?: number;
 }
 
+export interface BornChildInfo {
+  name: string;
+  gender: '男' | '女';
+  classType: DiscipleClass;
+  element: '金' | '木' | '水' | '火' | '土';
+  hasSpiritRoot: boolean;
+  rootGrade?: RootGrade;
+  traits: DiscipleTrait[];
+  specialDestiny: SpecialDestinyId | null;
+  parentNames: [string, string];
+  parentIds: [string, string];
+  portrait?: PortraitDNA;
+}
+
 export interface ActiveSectEvent {
   id: string;
   kind:
     | 'ROMANCE_PROPOSAL'
+    | 'CHILD_BIRTH'
     | 'DEMON_RAID'
     | 'ANCIENT_RECIPE'
     | 'SPIRIT_VEIN_SURGE'
     | 'WANDERING_GENIUS'
     | 'DISCIPLE_QUARREL'
     | 'AUCTION_HERB'
-    | 'MOUNTAIN_ENLIGHTENMENT';
+    | 'MOUNTAIN_ENLIGHTENMENT'
+    | 'GRANDPA_RING'
+    | 'PORTABLE_SPACE'
+    | 'ANCIENT_INHERITANCE'
+    | 'FALL_INTO_DEMON'
+    | 'BEAUTY_CALAMITY'
+    | 'UNDERDOG_AWAKENING'
+    | 'BROKEN_ENGAGEMENT'
+    | 'SIGN_IN_FORTUNE';
   title: string;
   subtitle: string;
   description: string;
   involvedDiscipleIds: string[];
   recommendedPower?: number;
+  childData?: BornChildInfo;
   choices: SectEventChoice[];
 }
 
@@ -201,6 +294,24 @@ export interface ExpeditionReport {
   injuredName?: string;
 }
 
+export interface PatriarchState {
+  realm: RealmIndex;
+  exp: number;
+  maxExp: number;
+  ascended: boolean;
+  ascendedYear?: number;
+  ascensionAcknowledged?: boolean;
+}
+
+export interface SectLuckBreakdown {
+  avgLoyalty: number;
+  discipleCount: number;
+  rankCoeff: number;
+  baseLuck: number;
+  penalty: number;
+  currentLuck: number;
+}
+
 export interface SectGameState {
   sectName: string;
   patriarchName: string;
@@ -208,12 +319,18 @@ export interface SectGameState {
   year: number;
   season: SeasonIndex;
   rankIndex: number; // 0: 不入流, 1: 三流仙门, 2: 二流宗门, 3: 一流大派, 4: 仙道圣地
+  patriarch: PatriarchState;
+  luckPenalty: number;
+  deathCount: number;
+  betrayalCount: number;
   resources: SectResources;
   buildings: Record<BuildingId, BuildingState>;
   disciples: Disciple[];
   artifacts: Artifact[]; // Unequipped sect armory inventory
   candidates: CandidateRecruit[];
-  chronicle: ChronicleEntry[];
+  annualTrialPending: boolean;
+  chronicle: ChronicleEntry[]; // 宗门编年史：仅记录重大里程碑事件
+  sectLogs: ChronicleEntry[];  // 门派日志：记录宗门日常琐事与全量动态
   activeEvent: ActiveSectEvent | null;
   lastExpeditionReport: ExpeditionReport | null;
   ascendedCount: number;

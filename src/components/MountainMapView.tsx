@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   ArrowUpCircle,
   Award,
+  BookOpen,
   Check,
   Flame,
   Hammer,
@@ -16,24 +17,30 @@ import {
   BUILDING_IDS,
   CLASS_META,
   FORGE_TIERS,
+  REALM_DATA,
   SECT_ASSETS,
   SECT_RANKS,
+  SECT_RANK_LUCK_COEFF,
   SEASONS,
+  SPECIAL_DESTINIES,
   TIER_META,
   TITLE_META,
 } from '../cultivation/data';
 import {
   calculateSeasonalRates,
+  computeSectLuck,
   computeSectTotalPower,
   getBuildingWorkerCap,
   getDiscipleCap,
   getElderCap,
+  getPatriarchBreakthroughChance,
   getRealmDisplay,
   getTierCaps,
   getUpgradeCost,
 } from '../cultivation/engine';
-import { BuildingId, MapYieldPopup, SectGameState } from '../cultivation/types';
+import { BuildingId, DiscipleTier, MapYieldPopup, RealmIndex, SectGameState } from '../cultivation/types';
 import { ResilientImage } from './ResilientImage';
+import { DisciplePortrait } from './DisciplePortrait';
 
 interface MountainMapViewProps {
   state: SectGameState;
@@ -43,12 +50,16 @@ interface MountainMapViewProps {
   onSelectBuilding: (bId: BuildingId) => void;
   onUpgradeBuilding: (bId: BuildingId) => void;
   onAssignDisciple: (discipleId: string, bId: BuildingId | 'meditate') => void;
-  onRecruitCandidate: (candidateId: string) => void;
+  onRecruitCandidate: (candidateId: string, tier?: DiscipleTier) => void;
+  onTestCandidate: (candidateId: string) => void;
+  onRejectCandidate: (candidateId: string) => void;
+  onOpenTrialModal: () => void;
   onBatchRecruitAll: () => void;
   onRefreshCandidates: () => void;
   onQuickBrewPill: (type: 'qi' | 'foundation' | 'longevity') => void;
   onQuickForgeArtifact: (tierId: 'standard' | 'refined' | 'immortal') => void;
   onInspectDisciple: (discipleId: string) => void;
+  onOpenAscensionModal: () => void;
 }
 
 const SEASON_TINT: Record<number, string> = {
@@ -57,6 +68,36 @@ const SEASON_TINT: Record<number, string> = {
   2: 'from-orange-900/18 via-transparent to-stone-950/20',
   3: 'from-sky-950/22 via-transparent to-slate-950/28',
 };
+
+function renderChronicleWithLinks(
+  text: string,
+  disciples: SectGameState['disciples'],
+  onInspect: (id: string) => void
+) {
+  if (disciples.length === 0) return text;
+  const sorted = [...disciples].sort((a, b) => b.name.length - a.name.length);
+  const nameToId = new Map<string, string>();
+  for (const d of sorted) {
+    if (!nameToId.has(d.name)) nameToId.set(d.name, d.id);
+  }
+  const escaped = sorted.map((d) => d.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const parts = text.split(new RegExp(`(${escaped})`, 'g'));
+  return parts.map((part, idx) => {
+    const id = nameToId.get(part);
+    if (!id) return <span key={idx}>{part}</span>;
+    return (
+      <button
+        key={`${id}-${idx}`}
+        type="button"
+        onClick={() => onInspect(id)}
+        title={`点击查看 ${part} 档案`}
+        className="inline font-semibold underline decoration-dotted underline-offset-2 hover:text-[#B5332A] transition-colors cursor-pointer"
+      >
+        {part}
+      </button>
+    );
+  });
+}
 
 export function MountainMapView({
   state,
@@ -67,13 +108,20 @@ export function MountainMapView({
   onUpgradeBuilding,
   onAssignDisciple,
   onRecruitCandidate,
+  onTestCandidate,
+  onRejectCandidate,
+  onOpenTrialModal,
   onBatchRecruitAll,
   onRefreshCandidates,
   onQuickBrewPill,
   onQuickForgeArtifact,
   onInspectDisciple,
+  onOpenAscensionModal,
 }: MountainMapViewProps) {
   const [subTab, setSubTab] = useState<'overview' | 'rank'>('overview');
+  const [recordTab, setRecordTab] = useState<'chronicle' | 'logs'>('chronicle');
+  const sectLogs = state.sectLogs ?? state.chronicle;
+  const activeRecords = recordTab === 'chronicle' ? state.chronicle : sectLogs;
 
   const bCfg = BUILDINGS[selectedBuilding];
   const bLevel = state.buildings[selectedBuilding].level;
@@ -96,6 +144,12 @@ export function MountainMapView({
 
   const rates = calculateSeasonalRates(state);
   const totalPower = computeSectTotalPower(state);
+  const sectLuck = computeSectLuck(state);
+  const patriarchChancePct = Math.round(getPatriarchBreakthroughChance(state) * 100);
+  const patriarchReady =
+    !state.patriarch.ascended &&
+    state.patriarch.realm < 5 &&
+    state.patriarch.exp >= state.patriarch.maxExp;
   const currentRank = SECT_RANKS[state.rankIndex];
   const nextRank = SECT_RANKS[state.rankIndex + 1];
 
@@ -128,17 +182,49 @@ export function MountainMapView({
           </button>
         </div>
 
-        <div className="text-xs font-mono text-[#E3DEC9] tabular-nums">
-          品阶：{currentRank.name}
-          {nextRank
-            ? ` · 下阶需 声望 ${nextRank.prestigeReq} / 大殿 Lv.${nextRank.hallReq}`
-            : ' · 已登绝顶圣地'}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono text-[#E3DEC9] tabular-nums">
+          {state.candidates.length > 0 && (
+            <button
+              type="button"
+              onClick={onOpenTrialModal}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#B58225] hover:bg-[#9B6E1D] text-white font-sans font-semibold transition-colors whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                开山测灵大典（{state.candidates.length}人待选）
+              </span>
+            </button>
+          )}
+          <span>
+            品阶：{currentRank.name}
+            {nextRank
+              ? ` · 下阶需 声望 ${nextRank.prestigeReq} / 大殿 Lv.${nextRank.hallReq}`
+              : ' · 已登绝顶圣地'}
+          </span>
         </div>
       </div>
 
       {toastMessage && (
         <div className="paper-surface border border-[#B58225]/50 rounded-xl px-4 py-2.5 text-sm text-[#221F1A] font-medium">
           {toastMessage}
+        </div>
+      )}
+
+      {patriarchReady && (
+        <div className="paper-surface border border-[#B5332A]/45 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-sm text-[#221F1A]">
+          <span>
+            <strong className="font-serif text-[#B5332A]">宗主渡劫机缘已至：</strong>
+            掌门「{state.patriarchName}」反哺修为圆满，当前门派气运 {sectLuck.currentLuck}，冲击【
+            {REALM_DATA[(state.patriarch.realm + 1) as RealmIndex].name}】成功率{' '}
+            <strong className="font-mono text-[#B5332A]">{patriarchChancePct}%</strong>。
+          </span>
+          <button
+            type="button"
+            onClick={onOpenAscensionModal}
+            className="px-3.5 py-1.5 rounded-lg bg-[#B5332A] hover:bg-[#992921] text-white text-xs font-semibold transition-colors whitespace-nowrap"
+          >
+            前往渡劫破境
+          </button>
         </div>
       )}
 
@@ -245,48 +331,93 @@ export function MountainMapView({
               </div>
             </div>
 
-            {/* RIGHT 4 COLS: Sect Chronicle matched cleanly to the map height */}
+            {/* RIGHT 4 COLS: Chronicle (Major Only) & Sect Logs (All Routine) Tabs */}
             <div className="lg:col-span-4 relative">
               <section className="paper-surface rounded-2xl border border-[#221F1A]/15 shadow-xl p-5 flex flex-col h-80 lg:h-auto lg:absolute lg:inset-0">
-                <div className="flex items-center justify-between gap-2 border-b border-[#221F1A]/12 pb-3 shrink-0">
-                  <h2 className="font-serif text-lg font-bold text-[#1E1B16] flex items-center gap-2">
-                    <ScrollText className="w-4 h-4 text-[#B5332A]" />
-                    <span>宗门编年史</span>
-                  </h2>
-                  <span className="text-[11px] font-mono text-[#645C50] tabular-nums">
-                    共 {state.chronicle.length} 卷
-                  </span>
+                <div className="flex items-center justify-between gap-2 border-b border-[#221F1A]/12 shrink-0">
+                  <div className="flex items-center gap-4">
+                    <button
+                      type="button"
+                      onClick={() => setRecordTab('chronicle')}
+                      className={`pb-2.5 -mb-px border-b-2 text-sm sm:text-base font-serif font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                        recordTab === 'chronicle'
+                          ? 'border-[#B5332A] text-[#1E1B16]'
+                          : 'border-transparent text-[#7A7163] hover:text-[#1E1B16]'
+                      }`}
+                    >
+                      <ScrollText
+                        className={`w-4 h-4 ${
+                          recordTab === 'chronicle' ? 'text-[#B5332A]' : 'text-[#8C8375]'
+                        }`}
+                      />
+                      <span>宗门编年史</span>
+                      <span className="font-mono text-[11px] font-normal text-[#7A7163] tabular-nums">
+                        ({state.chronicle.length})
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setRecordTab('logs')}
+                      className={`pb-2.5 -mb-px border-b-2 text-sm sm:text-base font-serif font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                        recordTab === 'logs'
+                          ? 'border-[#267262] text-[#1E1B16]'
+                          : 'border-transparent text-[#7A7163] hover:text-[#1E1B16]'
+                      }`}
+                    >
+                      <BookOpen
+                        className={`w-4 h-4 ${
+                          recordTab === 'logs' ? 'text-[#267262]' : 'text-[#8C8375]'
+                        }`}
+                      />
+                      <span>门派日志</span>
+                      <span className="font-mono text-[11px] font-normal text-[#7A7163] tabular-nums">
+                        ({sectLogs.length})
+                      </span>
+                    </button>
+                  </div>
                 </div>
+
                 <p className="text-xs text-[#645C50] mt-2 pb-2 border-b border-[#221F1A]/8 shrink-0">
-                  破境飞升、炼器成宝、尊位册封与情缘大事皆录于此
+                  {recordTab === 'chronicle'
+                    ? '仅记宗门大事：品阶晋升、宗主破境飞升、大境突破、尊位更迭、地/天阶成宝与重大奇遇'
+                    : '全录门派日常琐事：小境晋升、炼丹铸器、修葺建筑、收徒遣散与各类宗门动态'}
                 </p>
 
                 <div className="flex-1 min-h-0 overflow-y-auto pr-1 mt-2 space-y-2">
-                  {state.chronicle.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className="flex items-baseline gap-2.5 text-xs sm:text-[13px] leading-relaxed py-1.5 border-b border-[#221F1A]/6 last:border-b-0"
-                    >
-                      <span className="font-mono text-[11px] text-[#7A7163] shrink-0 tabular-nums">
-                        {entry.year}年{SEASONS[entry.season]}
-                      </span>
-                      <span
-                        className={
-                          entry.category === 'BREAKTHROUGH'
-                            ? 'text-[#267262] font-medium'
-                            : entry.category === 'FORGE'
-                              ? 'text-[#9A6B16] font-medium'
-                              : entry.category === 'ROMANCE'
-                                ? 'text-[#B5332A] font-medium'
-                                : entry.category === 'CRISIS'
-                                  ? 'text-[#9E2A22] font-medium'
-                                  : 'text-[#2B261F]'
-                        }
+                  {activeRecords.length === 0 ? (
+                    <p className="text-xs text-[#7A7163] py-8 text-center">
+                      {recordTab === 'chronicle'
+                        ? '暂无重大编年大事，静待门派扬名立万。'
+                        : '暂无门派日志记录。'}
+                    </p>
+                  ) : (
+                    activeRecords.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex items-baseline gap-2.5 text-xs sm:text-[13px] leading-relaxed py-1.5 border-b border-[#221F1A]/6 last:border-b-0"
                       >
-                        {entry.text}
-                      </span>
-                    </div>
-                  ))}
+                        <span className="font-mono text-[11px] text-[#7A7163] shrink-0 tabular-nums">
+                          {entry.year}年{SEASONS[entry.season]}
+                        </span>
+                        <span
+                          className={
+                            entry.category === 'BREAKTHROUGH'
+                              ? 'text-[#267262] font-medium'
+                              : entry.category === 'FORGE'
+                                ? 'text-[#9A6B16] font-medium'
+                                : entry.category === 'ROMANCE'
+                                  ? 'text-[#B5332A] font-medium'
+                                  : entry.category === 'CRISIS'
+                                    ? 'text-[#9E2A22] font-medium'
+                                    : 'text-[#2B261F]'
+                          }
+                        >
+                          {renderChronicleWithLinks(entry.text, state.disciples, onInspectDisciple)}
+                        </span>
+                      </div>
+                    ))
+                  )}
                 </div>
               </section>
             </div>
@@ -435,14 +566,24 @@ export function MountainMapView({
                           4:3:3 编制：杂役 {servantCount}/{tierCaps.servant} · 外门 {outerCount}/{tierCaps.outer} · 内门 {innerCount}/{tierCaps.inner}
                         </p>
                       </div>
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
                         {state.candidates.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={onOpenTrialModal}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B2623] hover:bg-[#273833] text-[#F4EFE4] text-xs font-semibold transition-colors whitespace-nowrap"
+                          >
+                            <Sparkles className="w-3 h-3 text-[#E6C782]" />
+                            <span>主持测灵大典</span>
+                          </button>
+                        )}
+                        {state.candidates.some((c) => c.tested && c.hasSpiritRoot) && (
                           <button
                             type="button"
                             onClick={onBatchRecruitAll}
                             className="text-xs font-semibold text-[#267262] hover:underline whitespace-nowrap"
                           >
-                            一键全收
+                            一键全收已测
                           </button>
                         )}
                         <button
@@ -458,32 +599,30 @@ export function MountainMapView({
 
                     {state.candidates.length === 0 ? (
                       <p className="text-xs text-[#645C50] py-6">
-                        今年拜山散修皆已处置，来年春季自动刷新，或耗 45 灵石张贴招徒榜。
+                        今年拜山散修皆已测灵决断完毕，来年春季将自动再启开山收徒大典，或耗 45 灵石张贴招徒榜。
                       </p>
                     ) : (
                       <div className="grid sm:grid-cols-2 gap-3">
                         {state.candidates.map((cand) => {
                           const classInfo = CLASS_META[cand.classType];
-                          const autoTier =
-                            cand.rootGrade === '天灵根' || cand.rootGrade === '单灵根'
-                              ? '内门'
-                              : cand.rootGrade === '双灵根'
-                                ? '外门'
-                                : '杂役';
-                          const canHire =
-                            state.resources.spiritStones >= cand.recruitCost &&
-                            state.disciples.length < discipleCap;
+                          const canAfford = state.resources.spiritStones >= cand.recruitCost;
+                          const totalFull = state.disciples.length >= discipleCap;
+                          const tierCounts: Record<DiscipleTier, number> = {
+                            servant: servantCount,
+                            outer: outerCount,
+                            inner: innerCount,
+                          };
                           return (
                             <div
                               key={cand.id}
                               className="p-3 rounded-xl bg-white/75 border border-[#221F1A]/12 flex items-start gap-3"
                             >
                               <div className="w-11 h-14 rounded-lg overflow-hidden shrink-0 border border-[#221F1A]/15">
-                                <ResilientImage
-                                  src={SECT_ASSETS.portraits[cand.classType]}
-                                  alt={cand.name}
-                                  fallbackGradient={classInfo.fallbackBg}
-                                  objectPosition="object-top"
+                                <DisciplePortrait
+                                  name={cand.name}
+                                  gender={cand.gender}
+                                  classType={cand.classType}
+                                  portrait={cand.portrait}
                                 />
                               </div>
                               <div className="min-w-0 flex-1 space-y-1">
@@ -491,41 +630,120 @@ export function MountainMapView({
                                   <span className="font-serif text-sm font-bold text-[#1E1B16]">
                                     {cand.name}
                                   </span>
-                                  <span
-                                    className={`text-xs font-semibold ${
-                                      cand.rootGrade === '天灵根'
-                                        ? 'text-[#B5332A]'
-                                        : cand.rootGrade === '单灵根'
-                                          ? 'text-[#B58225]'
-                                          : 'text-[#267262]'
-                                    }`}
-                                  >
-                                    {cand.rootGrade} · {autoTier}
-                                  </span>
+                                  {!cand.tested ? (
+                                    <span className="text-xs font-medium text-[#7A7163]">
+                                      待测灵根
+                                    </span>
+                                  ) : !cand.hasSpiritRoot ? (
+                                    <span className="text-xs font-semibold text-[#7A7163]">
+                                      凡胎无灵根
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className={`text-xs font-semibold ${
+                                        cand.rootGrade === '天灵根'
+                                          ? 'text-[#B5332A]'
+                                          : cand.rootGrade === '单灵根'
+                                            ? 'text-[#B58225]'
+                                            : 'text-[#267262]'
+                                      }`}
+                                    >
+                                      {cand.element}系 · {cand.rootGrade}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[11px] text-[#645C50] tabular-nums">
-                                  {classInfo.label} · {cand.element}灵根 · {cand.age}岁
+                                  {classInfo.label} · {cand.gender} · {cand.age}岁
+                                  {cand.tested && cand.hasSpiritRoot && (
+                                    <span className="font-mono text-[#B58225] ml-1.5">
+                                      · {cand.recruitCost}灵石
+                                    </span>
+                                  )}
                                 </div>
-                                <div className="text-[11px] text-[#453F36] truncate">
-                                  词条：{cand.traits.map((t) => t.name).join(' · ')}
-                                </div>
-                                <div className="pt-1 flex items-center justify-between gap-2">
-                                  <span className="font-mono text-xs text-[#B58225] tabular-nums">
-                                    {cand.recruitCost} 灵石
-                                  </span>
-                                  <button
-                                    type="button"
-                                    disabled={!canHire}
-                                    onClick={() => onRecruitCandidate(cand.id)}
-                                    className={`px-3 py-1 rounded text-xs font-medium transition-colors whitespace-nowrap ${
-                                      canHire
-                                        ? 'bg-[#267262] hover:bg-[#1E5C4F] text-white'
-                                        : 'bg-[#DDD5C3] text-[#7A7163] cursor-not-allowed'
-                                    }`}
-                                  >
-                                    收入门墙
-                                  </button>
-                                </div>
+                                {!cand.tested ? (
+                                  <div className="pt-1 flex items-center justify-between gap-2">
+                                    <span className="text-[11px] text-[#645C50] truncate">
+                                      需触碰测灵碑验明资质
+                                    </span>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => onRejectCandidate(cand.id)}
+                                        className="px-2 py-1 rounded text-[11px] text-[#645C50] hover:text-[#B5332A] whitespace-nowrap"
+                                      >
+                                        劝退
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onTestCandidate(cand.id)}
+                                        className="px-2.5 py-1 rounded bg-[#1B2623] hover:bg-[#273833] text-[#F4EFE4] text-xs font-medium transition-colors whitespace-nowrap"
+                                      >
+                                        测灵根
+                                      </button>
+                                    </div>
+                                  </div>
+                                ) : !cand.hasSpiritRoot ? (
+                                  <div className="pt-1 flex items-center justify-between gap-2">
+                                    <span className="text-[11px] text-[#7A7163]">
+                                      无修仙灵根，不可入门
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => onRejectCandidate(cand.id)}
+                                      className="px-2.5 py-1 rounded bg-[#EAE3D2] hover:bg-[#DFD6C0] text-xs text-[#453F36] font-medium transition-colors whitespace-nowrap"
+                                    >
+                                      婉拒下山
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <div className="text-[11px] text-[#453F36] truncate">
+                                      词条：{cand.traits.map((t) => t.name).join(' · ')}
+                                      {cand.specialDestiny && (
+                                        <span
+                                          className="font-semibold ml-1.5"
+                                          style={{
+                                            color: SPECIAL_DESTINIES[cand.specialDestiny].colorHex,
+                                          }}
+                                        >
+                                          · 命格【{SPECIAL_DESTINIES[cand.specialDestiny].name}】
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="pt-1 flex flex-wrap items-center justify-between gap-1">
+                                      <div className="flex items-center gap-1">
+                                        {(['servant', 'outer', 'inner'] as DiscipleTier[]).map(
+                                          (tier) => {
+                                            const tierFull = tierCounts[tier] >= tierCaps[tier];
+                                            const disabled = totalFull || tierFull || !canAfford;
+                                            return (
+                                              <button
+                                                key={tier}
+                                                type="button"
+                                                disabled={disabled}
+                                                onClick={() => onRecruitCandidate(cand.id, tier)}
+                                                className={`px-2 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
+                                                  disabled
+                                                    ? 'bg-[#DDD5C3] text-[#7A7163] cursor-not-allowed'
+                                                    : 'bg-[#267262] hover:bg-[#1E5C4F] text-white'
+                                                }`}
+                                              >
+                                                入{TIER_META[tier].shortLabel}
+                                              </button>
+                                            );
+                                          }
+                                        )}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => onRejectCandidate(cand.id)}
+                                        className="px-1.5 py-1 rounded text-[11px] text-[#645C50] hover:text-[#B5332A] whitespace-nowrap"
+                                      >
+                                        不录
+                                      </button>
+                                    </div>
+                                  </>
+                                )}
                               </div>
                             </div>
                           );
@@ -560,10 +778,12 @@ export function MountainMapView({
                               className="flex items-center gap-2.5 min-w-0 text-left hover:opacity-80"
                             >
                               <div className="w-9 h-9 rounded-full overflow-hidden border border-[#221F1A]/20 shrink-0">
-                                <ResilientImage
-                                  src={SECT_ASSETS.portraits[d.classType]}
-                                  alt={d.name}
-                                  objectPosition="object-top"
+                                <DisciplePortrait
+                                  name={d.name}
+                                  gender={d.gender}
+                                  classType={d.classType}
+                                  portrait={d.portrait}
+                                  realm={d.realm}
                                 />
                               </div>
                               <div className="min-w-0">
@@ -657,7 +877,8 @@ export function MountainMapView({
                       0{idx + 1}. {rank.name}
                     </span>
                     <span className="text-xs font-mono">
-                      需 声望 ≥ {rank.prestigeReq} · 大殿 Lv.{rank.hallReq}
+                      需 声望 ≥ {rank.prestigeReq} · 大殿 Lv.{rank.hallReq} · 气运系数 ×
+                      {(SECT_RANK_LUCK_COEFF[idx] ?? 1).toFixed(1)}
                     </span>
                     <span className="text-xs font-medium">
                       {reached ? '已达成' : isNext ? '下一目标' : '未解锁'}
@@ -708,13 +929,36 @@ export function MountainMapView({
                   {servantCount}/{tierCaps.servant} · {outerCount}/{tierCaps.outer} · {innerCount}/{tierCaps.inner}
                 </dd>
               </div>
-              <div className="flex items-center justify-between py-2">
+              <div className="flex items-center justify-between py-2 border-b border-[#221F1A]/8">
                 <dt className="text-[#595146]">护法长老（战力自动替补）</dt>
                 <dd className="font-mono font-semibold text-[#9A6B16]">
                   {elderCount}/{getElderCap(state)} 位 · 圣子圣女各 1 位
                 </dd>
               </div>
+              <div className="flex items-center justify-between py-2 border-b border-[#221F1A]/8">
+                <dt className="text-[#595146]">门派气运（忠×人×阶-损）</dt>
+                <dd className="font-mono font-semibold text-[#9A6B16]">
+                  {sectLuck.currentLuck}
+                  {sectLuck.penalty > 0 && (
+                    <span className="text-[#B5332A] text-xs ml-1.5">(-{sectLuck.penalty}损)</span>
+                  )}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-[#595146]">宗主飞升目标</dt>
+                <dd className="font-mono font-semibold text-[#B5332A]">
+                  {REALM_DATA[state.patriarch.realm].name}
+                  {state.patriarch.ascended ? ' · 已飞升' : ` · 破境率 ${patriarchChancePct}%`}
+                </dd>
+              </div>
             </dl>
+            <button
+              type="button"
+              onClick={onOpenAscensionModal}
+              className="w-full py-2.5 px-4 rounded-lg bg-[#1B2623] hover:bg-[#24342F] text-[#F4EFE4] text-sm font-semibold transition-colors whitespace-nowrap"
+            >
+              查看宗主飞升与气运明细
+            </button>
           </div>
         </section>
       )}

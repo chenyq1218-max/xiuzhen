@@ -12,6 +12,7 @@ import {
   Plus,
   X,
   Wand2,
+  ScrollText,
 } from 'lucide-react';
 import {
   ARTIFACT_CATEGORY_META,
@@ -21,7 +22,8 @@ import {
   CLASS_META,
   MAX_EQUIPMENT_SLOTS,
   REALM_DATA,
-  SECT_ASSETS,
+  SEASONS,
+  SPECIAL_DESTINIES,
   TIER_META,
   TITLE_META,
 } from '../cultivation/data';
@@ -41,14 +43,13 @@ import {
   DiscipleTier,
   SectGameState,
 } from '../cultivation/types';
-import { ResilientImage } from './ResilientImage';
+import { DisciplePortrait } from './DisciplePortrait';
 
 interface DiscipleRosterViewProps {
   state: SectGameState;
   selectedDiscipleId: string | null;
   onSelectDisciple: (id: string) => void;
   onAssignRole: (discipleId: string, target: BuildingId | 'meditate') => void;
-  onSetTier: (discipleId: string, tier: DiscipleTier) => void;
   onFeedPill: (discipleId: string, pillType: 'qi' | 'longevity') => void;
   onBreakthrough: (discipleId: string, usePill: boolean) => void;
   onExpel: (discipleId: string) => void;
@@ -60,6 +61,8 @@ interface DiscipleRosterViewProps {
   onBatchFeedQiPills: (ids?: string[]) => void;
   onBatchBreakthrough: (ids?: string[]) => void;
   onBatchExpel: (ids: string[]) => void;
+  onArrangeMarriage: (discAId: string, discBId: string) => void;
+  onPrayForChild: (discipleId: string) => void;
 }
 
 export function DiscipleRosterView({
@@ -67,7 +70,6 @@ export function DiscipleRosterView({
   selectedDiscipleId,
   onSelectDisciple,
   onAssignRole,
-  onSetTier,
   onFeedPill,
   onBreakthrough,
   onExpel,
@@ -79,11 +81,14 @@ export function DiscipleRosterView({
   onBatchFeedQiPills,
   onBatchBreakthrough,
   onBatchExpel,
+  onArrangeMarriage,
+  onPrayForChild,
 }: DiscipleRosterViewProps) {
   const [viewMode, setViewMode] = useState<'roster' | 'honors'>('roster');
   const [tierFilter, setTierFilter] = useState<'all' | DiscipleTier>('all');
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [equipPickerOpen, setEquipPickerOpen] = useState<boolean>(false);
+  const [selectedMatchId, setSelectedMatchId] = useState<string>('');
 
   const validCheckedIds = checkedIds.filter((id) =>
     state.disciples.some((d) => d.id === id && d.tier !== 'inner')
@@ -128,11 +133,6 @@ export function DiscipleRosterView({
   const innerCount = state.disciples.filter((d) => d.tier === 'inner').length;
   const outerCount = state.disciples.filter((d) => d.tier === 'outer').length;
   const servantCount = state.disciples.filter((d) => d.tier === 'servant').length;
-  const tierCounts: Record<DiscipleTier, number> = {
-    inner: innerCount,
-    outer: outerCount,
-    servant: servantCount,
-  };
 
   const arenaLv = state.buildings.arena.level;
   const getBasePower = (d: (typeof state.disciples)[number]) =>
@@ -362,11 +362,12 @@ export function DiscipleRosterView({
                       className="flex gap-3 text-left flex-1 min-w-0 pr-5"
                     >
                       <div className="w-14 h-20 rounded-lg overflow-hidden border border-[#221F1A]/15 shrink-0">
-                        <ResilientImage
-                          src={SECT_ASSETS.portraits[d.classType]}
-                          alt={d.name}
-                          fallbackGradient={CLASS_META[d.classType].fallbackBg}
-                          objectPosition="object-top"
+                        <DisciplePortrait
+                          name={d.name}
+                          gender={d.gender}
+                          classType={d.classType}
+                          portrait={d.portrait}
+                          realm={d.realm}
                         />
                       </div>
 
@@ -393,6 +394,14 @@ export function DiscipleRosterView({
 
                         <div className="text-[11px] text-[#595146] tabular-nums">
                           {getRealmDisplay(d.realm, d.stage)} · {d.rootGrade} · 战力 {d.power}
+                          {d.specialDestiny && (
+                            <span
+                              className="font-semibold"
+                              style={{ color: SPECIAL_DESTINIES[d.specialDestiny].colorHex }}
+                            >
+                              {' '}· {SPECIAL_DESTINIES[d.specialDestiny].name}
+                            </span>
+                          )}
                         </div>
 
                         <div className="space-y-0.5">
@@ -451,11 +460,12 @@ export function DiscipleRosterView({
             <aside className="lg:col-span-5 paper-surface rounded-2xl border border-[#221F1A]/15 shadow-xl overflow-hidden">
               <div className="grid grid-cols-12 gap-4 p-5 border-b border-[#221F1A]/12 bg-[#ECE5D5]/60">
                 <div className="col-span-4 aspect-[3/4] rounded-xl overflow-hidden border border-[#221F1A]/20 shadow-sm">
-                  <ResilientImage
-                    src={SECT_ASSETS.portraits[activeDisciple.classType]}
-                    alt={activeDisciple.name}
-                    fallbackGradient={CLASS_META[activeDisciple.classType].fallbackBg}
-                    objectPosition="object-top"
+                  <DisciplePortrait
+                    name={activeDisciple.name}
+                    gender={activeDisciple.gender}
+                    classType={activeDisciple.classType}
+                    portrait={activeDisciple.portrait}
+                    realm={activeDisciple.realm}
                   />
                 </div>
 
@@ -486,6 +496,31 @@ export function DiscipleRosterView({
                     <p className="text-xs text-[#453F36] leading-relaxed">
                       {activeDisciple.biography}
                     </p>
+                    {activeDisciple.specialDestiny && (
+                      <div className="pt-1 text-xs space-y-0.5">
+                        <div className="flex flex-wrap items-baseline gap-x-2">
+                          <span
+                            className="font-serif font-bold"
+                            style={{
+                              color: SPECIAL_DESTINIES[activeDisciple.specialDestiny].colorHex,
+                            }}
+                          >
+                            命格 · {SPECIAL_DESTINIES[activeDisciple.specialDestiny].name}
+                          </span>
+                          <span className="text-[11px] text-[#453F36]">
+                            {SPECIAL_DESTINIES[activeDisciple.specialDestiny].summary}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#645C50]">
+                          {SPECIAL_DESTINIES[activeDisciple.specialDestiny].eventAffinityText}
+                        </p>
+                      </div>
+                    )}
+                    {activeDisciple.traits.length > 0 && (
+                      <div className="text-[11px] text-[#595146]">
+                        词条：{activeDisciple.traits.map((t) => `${t.name}(${t.effectText})`).join(' · ')}
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-4 gap-2 pt-2 border-t border-[#221F1A]/10 text-xs font-mono tabular-nums">
@@ -514,31 +549,36 @@ export function DiscipleRosterView({
               </div>
 
               <div className="p-5 space-y-5">
-                {/* Disciple Tier Switcher (杂役 / 外门 / 内门) */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#1E1B16]">门派阶层编制</span>
-                  <div className="inline-flex items-center gap-1">
-                    {(['servant', 'outer', 'inner'] as const).map((tierKey) => {
-                      const isCurrent = activeDisciple.tier === tierKey;
-                      const isFull = !isCurrent && tierCounts[tierKey] >= tierCaps[tierKey];
-                      return (
-                        <button
-                          key={tierKey}
-                          type="button"
-                          disabled={isFull}
-                          onClick={() => onSetTier(activeDisciple.id, tierKey)}
-                          className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap tabular-nums ${
-                            isCurrent
-                              ? 'bg-[#182320] text-[#E8CA83]'
-                              : isFull
-                                ? 'bg-[#DDD5C3] text-[#8B8273] cursor-not-allowed'
-                                : 'bg-[#EAE3D2] text-[#453F36] hover:bg-[#DFD6C0]'
-                          }`}
+                {/* Character Life Chronicle (角色生平记事) */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-serif text-sm font-bold text-[#1E1B16] flex items-center gap-1.5">
+                      <ScrollText className="w-4 h-4 text-[#B5332A]" />
+                      <span>生平记事</span>
+                    </span>
+                    <span className="text-[11px] font-mono text-[#645C50] tabular-nums">
+                      入宗太初 {activeDisciple.joinedYear} 年 · 共 {(activeDisciple.lifeEvents ?? []).length} 记
+                    </span>
+                  </div>
+
+                  <div className="rounded-xl bg-white/75 border border-[#221F1A]/12 p-3 max-h-36 overflow-y-auto space-y-1.5">
+                    {(activeDisciple.lifeEvents ?? []).length > 0 ? (
+                      activeDisciple.lifeEvents.map((ev) => (
+                        <div
+                          key={ev.id}
+                          className="flex items-baseline gap-2.5 text-xs leading-relaxed py-1 border-b border-[#221F1A]/6 last:border-b-0"
                         >
-                          {TIER_META[tierKey].shortLabel} ({tierCounts[tierKey]}/{tierCaps[tierKey]})
-                        </button>
-                      );
-                    })}
+                          <span className="font-mono text-[11px] text-[#7A7163] shrink-0 tabular-nums">
+                            {ev.year}年{SEASONS[ev.season]}
+                          </span>
+                          <span className="text-[#2B261F]">{ev.text}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-xs text-[#645C50] leading-relaxed">
+                        {activeDisciple.biography}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -554,6 +594,7 @@ export function DiscipleRosterView({
                     <button
                       type="button"
                       onClick={() => onAutoEquipBest(activeDisciple.id)}
+                      title="自动脱卸较弱法器并从宝库选配最强组合"
                       className="inline-flex items-center gap-1 text-xs font-medium text-[#267262] hover:underline whitespace-nowrap"
                     >
                       <Wand2 className="w-3.5 h-3.5" />
@@ -774,6 +815,115 @@ export function DiscipleRosterView({
                   </button>
                 </div>
 
+                {/* Partner Marriage & Childbirth Section (道侣与血脉延续) */}
+                <div className="space-y-2.5 pt-2 border-t border-[#221F1A]/10">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#1E1B16] flex items-center gap-1.5">
+                      <Heart className="w-3.5 h-3.5 text-[#B5332A]" />
+                      <span>道侣与血脉延续</span>
+                    </span>
+                    <span className="text-[11px] text-[#645C50]">
+                      有灵根可留宗培养 · 无灵根归凡尘
+                    </span>
+                  </div>
+
+                  {activeDisciple.partnerId ? (
+                    (() => {
+                      const partner = state.disciples.find(
+                        (d) => d.id === activeDisciple.partnerId
+                      );
+                      return (
+                        <div className="p-3 rounded-xl bg-white/80 border border-[#221F1A]/12 flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-xs text-[#2B261F]">
+                            道侣：
+                            {partner ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectDisciple(partner.id)}
+                                className="font-serif font-bold text-[#B5332A] underline decoration-dotted underline-offset-4 hover:opacity-80"
+                              >
+                                {partner.name}
+                              </button>
+                            ) : (
+                              <span className="font-semibold">{activeDisciple.partnerName}</span>
+                            )}
+                            <span className="text-[#645C50] ml-1.5">（双修 +20% · 季有概率诞子）</span>
+                          </div>
+                          {partner && (
+                            <button
+                              type="button"
+                              disabled={state.resources.spiritStones < 60 || Boolean(state.activeEvent)}
+                              onClick={() => onPrayForChild(activeDisciple.id)}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                                state.resources.spiritStones >= 60 && !state.activeEvent
+                                  ? 'bg-[#B5332A] hover:bg-[#992921] text-white'
+                                  : 'bg-[#DDD5C3] text-[#7A7163] cursor-not-allowed'
+                              }`}
+                            >
+                              安胎祈子 (60石)
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    (() => {
+                      const eligibleSingles = state.disciples.filter(
+                        (d) => d.id !== activeDisciple.id && !d.partnerId && d.age >= 16
+                      );
+                      const validMatchId = eligibleSingles.some((d) => d.id === selectedMatchId)
+                        ? selectedMatchId
+                        : eligibleSingles[0]?.id ?? '';
+
+                      if (activeDisciple.age < 16) {
+                        return (
+                          <p className="text-xs text-[#645C50]">
+                            年满 16 岁方可由掌门赐婚结为道侣并诞育宗门血脉。
+                          </p>
+                        );
+                      }
+
+                      if (eligibleSingles.length === 0) {
+                        return (
+                          <p className="text-xs text-[#645C50]">
+                            当前门内暂无其他适龄未婚同门可供赐婚结缘。
+                          </p>
+                        );
+                      }
+
+                      return (
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={validMatchId}
+                            onChange={(e) => setSelectedMatchId(e.target.value)}
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white border border-[#221F1A]/18 text-xs text-[#1E1B16] focus:outline-none focus:border-[#B5332A]"
+                          >
+                            {eligibleSingles.map((cand) => (
+                              <option key={cand.id} value={cand.id}>
+                                {cand.name}（{cand.gender} · {cand.rootGrade} · {getRealmDisplay(cand.realm, cand.stage)}）
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={!validMatchId || state.resources.spiritStones < 50}
+                            onClick={() =>
+                              validMatchId && onArrangeMarriage(activeDisciple.id, validMatchId)
+                            }
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                              validMatchId && state.resources.spiritStones >= 50
+                                ? 'bg-[#267262] hover:bg-[#1E5C4F] text-white'
+                                : 'bg-[#DDD5C3] text-[#7A7163] cursor-not-allowed'
+                            }`}
+                          >
+                            赐婚结缘 (50石)
+                          </button>
+                        </div>
+                      );
+                    })()
+                  )}
+                </div>
+
                 {/* Peak Assignment */}
                 <div className="space-y-2 pt-2 border-t border-[#221F1A]/10">
                   <div className="text-xs font-semibold text-[#1E1B16] flex items-center gap-1.5">
@@ -845,10 +995,12 @@ export function DiscipleRosterView({
                 {saintSon ? (
                   <div className="mt-3 p-3 rounded-xl bg-white/85 border border-[#B5332A]/25 flex items-center gap-3">
                     <div className="w-12 h-16 rounded-lg overflow-hidden shrink-0 border border-[#221F1A]/15">
-                      <ResilientImage
-                        src={SECT_ASSETS.portraits[saintSon.classType]}
-                        alt={saintSon.name}
-                        objectPosition="object-top"
+                      <DisciplePortrait
+                        name={saintSon.name}
+                        gender={saintSon.gender}
+                        classType={saintSon.classType}
+                        portrait={saintSon.portrait}
+                        realm={saintSon.realm}
                       />
                     </div>
                     <div className="min-w-0 flex-1 space-y-0.5">
@@ -924,10 +1076,12 @@ export function DiscipleRosterView({
                 {saintDaughter ? (
                   <div className="mt-3 p-3 rounded-xl bg-white/85 border border-[#9E2A5C]/25 flex items-center gap-3">
                     <div className="w-12 h-16 rounded-lg overflow-hidden shrink-0 border border-[#221F1A]/15">
-                      <ResilientImage
-                        src={SECT_ASSETS.portraits[saintDaughter.classType]}
-                        alt={saintDaughter.name}
-                        objectPosition="object-top"
+                      <DisciplePortrait
+                        name={saintDaughter.name}
+                        gender={saintDaughter.gender}
+                        classType={saintDaughter.classType}
+                        portrait={saintDaughter.portrait}
+                        realm={saintDaughter.realm}
                       />
                     </div>
                     <div className="min-w-0 flex-1 space-y-0.5">
@@ -1117,14 +1271,26 @@ export function DiscipleRosterView({
                         <td className="py-3 px-3">
                           <div className="flex items-center gap-2.5">
                             <div className="w-8 h-8 rounded-full overflow-hidden border border-[#221F1A]/15 shrink-0">
-                              <ResilientImage
-                                src={SECT_ASSETS.portraits[d.classType]}
-                                alt={d.name}
-                                objectPosition="object-top"
+                              <DisciplePortrait
+                                name={d.name}
+                                gender={d.gender}
+                                classType={d.classType}
+                                portrait={d.portrait}
+                                realm={d.realm}
                               />
                             </div>
                             <div>
-                              <div className="font-serif font-bold text-[#1E1B16]">{d.name}</div>
+                              <div className="font-serif font-bold text-[#1E1B16]">
+                                {d.name}
+                                {d.specialDestiny && (
+                                  <span
+                                    className="ml-1.5 text-[11px] font-semibold"
+                                    style={{ color: SPECIAL_DESTINIES[d.specialDestiny].colorHex }}
+                                  >
+                                    · {SPECIAL_DESTINIES[d.specialDestiny].name}
+                                  </span>
+                                )}
+                              </div>
                               <div className="text-[11px] text-[#645C50]">
                                 {d.rootGrade} · {CLASS_META[d.classType].label}
                               </div>

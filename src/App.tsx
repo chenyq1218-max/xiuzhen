@@ -1,16 +1,22 @@
 import { useEffect, useState, useCallback } from 'react';
 import { AlchemyTreasuryView } from './components/AlchemyTreasuryView';
+import { AnnualRecruitmentModal } from './components/AnnualRecruitmentModal';
 import { DiscipleRosterView } from './components/DiscipleRosterView';
 import { ExpeditionView } from './components/ExpeditionView';
 import { MountainMapView } from './components/MountainMapView';
+import { PatriarchAscensionModal } from './components/PatriarchAscensionModal';
+import { PatriarchAscensionView } from './components/PatriarchAscensionView';
 import { SectEventModal } from './components/SectEventModal';
 import { SectFoundingScreen } from './components/SectFoundingScreen';
 import { SectTopBar } from './components/SectTopBar';
-import { SEASONS, SECT_RANKS } from './cultivation/data';
+import { REALM_DATA, SEASONS, SECT_RANKS, TIER_META } from './cultivation/data';
 import {
+  acknowledgePatriarchAscension,
   advanceSeason,
+  arrangeMarriage,
   assignDiscipleRole,
   attemptBreakthrough,
+  attemptPatriarchBreakthrough,
   autoEquipBestForDisciple,
   batchAutoAssignNonInner,
   batchBreakthroughNonInner,
@@ -20,6 +26,8 @@ import {
   batchSetTier,
   brewPill,
   calculateSeasonalRates,
+  closeAnnualTrial,
+  computeSectLuck,
   computeSectTotalPower,
   createInitialSectState,
   equipArtifact,
@@ -28,12 +36,15 @@ import {
   forgeArtifact,
   getDiscipleCap,
   loadSectState,
+  prayForChild,
   recruitCandidate,
   refreshCandidatesNow,
+  rejectCandidate,
   resolveSectEvent,
   runExpedition,
-  setDiscipleTier,
   smeltArtifact,
+  testAllCandidatesRoot,
+  testCandidateRoot,
   unequipArtifact,
   upgradeBuilding,
 } from './cultivation/engine';
@@ -60,6 +71,8 @@ export default function App() {
   const [muted, setMuted] = useState<boolean>(false);
   const [popups, setPopups] = useState<MapYieldPopup[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [ascensionModalOpen, setAscensionModalOpen] = useState<boolean>(false);
+  const [trialModalOpen, setTrialModalOpen] = useState<boolean>(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -73,10 +86,10 @@ export default function App() {
 
   const handleStepSeason = useCallback(() => {
     setState((prev) => {
-      if (!prev || prev.activeEvent) return prev;
+      if (!prev || prev.activeEvent || prev.annualTrialPending) return prev;
       const { nextState, popups: newPopups } = advanceSeason(prev);
       setPopups(newPopups);
-      if (nextState.activeEvent) {
+      if (nextState.activeEvent || nextState.annualTrialPending) {
         sectAudio.playTempleBell();
         setSpeed(0);
       }
@@ -91,13 +104,23 @@ export default function App() {
   }, [popups]);
 
   useEffect(() => {
-    if (!state || speed === 0 || state.activeEvent) return;
+    if (
+      !state ||
+      speed === 0 ||
+      state.activeEvent ||
+      ascensionModalOpen ||
+      trialModalOpen ||
+      state.annualTrialPending ||
+      (state.patriarch.ascended && !state.patriarch.ascensionAcknowledged)
+    ) {
+      return;
+    }
     const ms = speed === 2 ? 1500 : 2900;
     const interval = window.setInterval(() => {
       handleStepSeason();
     }, ms);
     return () => window.clearInterval(interval);
-  }, [state, speed, handleStepSeason]);
+  }, [state, speed, ascensionModalOpen, trialModalOpen, handleStepSeason]);
 
   const handleFoundSect = (sectName: string, patriarchName: string, doctrine: SectDoctrineId) => {
     sectAudio.playBreakthrough();
@@ -121,6 +144,8 @@ export default function App() {
   const handleReturnTitle = () => {
     sectAudio.playWoodTap();
     setSpeed(0);
+    setAscensionModalOpen(false);
+    setTrialModalOpen(false);
     setSavedSnapshot(loadSectState());
     setState(null);
   };
@@ -156,9 +181,59 @@ export default function App() {
     setState(nextState);
   };
 
-  const handleRecruit = (candidateId: string) => {
+  const handleTestCandidate = (candidateId: string) => {
     if (!state) return;
-    const { nextState, error } = recruitCandidate(state, candidateId);
+    const { nextState, candidate, message, error } = testCandidateRoot(state, candidateId);
+    if (error) {
+      sectAudio.playTempleBell();
+      showToast(error);
+      return;
+    }
+    if (candidate?.hasSpiritRoot && (candidate.rootGrade === '天灵根' || candidate.rootGrade === '单灵根')) {
+      sectAudio.playBreakthrough();
+    } else if (candidate?.hasSpiritRoot) {
+      sectAudio.playJadeChime();
+    } else {
+      sectAudio.playWoodTap();
+    }
+    setState(nextState);
+    if (message) showToast(message);
+  };
+
+  const handleTestAllCandidates = () => {
+    if (!state) return;
+    const { nextState, message } = testAllCandidatesRoot(state);
+    sectAudio.playJadeChime();
+    setState(nextState);
+    showToast(message);
+  };
+
+  const handleRejectCandidate = (candidateId: string) => {
+    if (!state) return;
+    const { nextState, message, error } = rejectCandidate(state, candidateId);
+    if (error) {
+      showToast(error);
+      return;
+    }
+    sectAudio.playWoodTap();
+    setState(nextState);
+    if (message) showToast(message);
+  };
+
+  const handleCloseTrialModal = (dismissRemaining = false) => {
+    if (!state) return;
+    sectAudio.playWoodTap();
+    const nextState = closeAnnualTrial(state, dismissRemaining);
+    setState(nextState);
+    setTrialModalOpen(false);
+    if (dismissRemaining) {
+      showToast('本届开山收徒大典已散场，余众皆已礼辞下山。');
+    }
+  };
+
+  const handleRecruit = (candidateId: string, tier?: DiscipleTier) => {
+    if (!state) return;
+    const { nextState, error } = recruitCandidate(state, candidateId, tier);
     if (error) {
       sectAudio.playTempleBell();
       showToast(error);
@@ -166,7 +241,11 @@ export default function App() {
     }
     sectAudio.playJadeChime();
     setState(nextState);
-    showToast('新徒拜入山门！已按灵根自动分编杂役/外门/内门。');
+    showToast(
+      tier
+        ? `新徒已按掌门谕令录为【${TIER_META[tier].label}】！`
+        : '新徒拜入山门！已按灵根自动分编杂役/外门/内门。'
+    );
   };
 
   const handleBatchRecruitAll = () => {
@@ -187,7 +266,8 @@ export default function App() {
     }
     sectAudio.playWoodTap();
     setState(nextState);
-    showToast('招徒榜已张贴，四位新散修已至山门外候见。');
+    setTrialModalOpen(true);
+    showToast('招徒榜已张贴，新一批求道少年已抵山门，请主持测灵选拔！');
   };
 
   const handleBrewPill = (pillType: 'qi' | 'foundation' | 'longevity') => {
@@ -214,7 +294,7 @@ export default function App() {
       showToast(error);
       return;
     }
-    if (artifact && (artifact.rarity === '仙品' || artifact.rarity === '宝品')) {
+    if (artifact && (artifact.rarity === '天阶' || artifact.rarity === '地阶')) {
       sectAudio.playBreakthrough();
     } else {
       sectAudio.playJadeChime();
@@ -266,19 +346,6 @@ export default function App() {
     if (!state) return;
     const { nextState, message } = autoEquipBestForDisciple(state, discipleId);
     sectAudio.playJadeChime();
-    setState(nextState);
-    showToast(message);
-  };
-
-  const handleSetTier = (discipleId: string, tier: DiscipleTier) => {
-    if (!state) return;
-    const { nextState, message, error } = setDiscipleTier(state, discipleId, tier);
-    if (error) {
-      sectAudio.playTempleBell();
-      showToast(error);
-      return;
-    }
-    sectAudio.playWoodTap();
     setState(nextState);
     showToast(message);
   };
@@ -344,8 +411,14 @@ export default function App() {
       showToast(error);
       return;
     }
-    if (success) sectAudio.playBreakthrough();
-    else sectAudio.playTempleBell();
+    if (nextState.activeEvent) {
+      sectAudio.playTempleBell();
+      setSpeed(0);
+    } else if (success) {
+      sectAudio.playBreakthrough();
+    } else {
+      sectAudio.playTempleBell();
+    }
     setState(nextState);
     showToast(message);
   };
@@ -356,6 +429,32 @@ export default function App() {
     const nextState = expelDisciple(state, discipleId);
     setState(nextState);
     showToast('已将该弟子礼送出山门并回收其随身法器。');
+  };
+
+  const handleArrangeMarriage = (discAId: string, discBId: string) => {
+    if (!state) return;
+    const { nextState, message, error } = arrangeMarriage(state, discAId, discBId);
+    if (error) {
+      sectAudio.playTempleBell();
+      showToast(error);
+      return;
+    }
+    sectAudio.playJadeChime();
+    setState(nextState);
+    if (message) showToast(message);
+  };
+
+  const handlePrayForChild = (discipleId: string) => {
+    if (!state) return;
+    const { nextState, error } = prayForChild(state, discipleId);
+    if (error) {
+      sectAudio.playTempleBell();
+      showToast(error);
+      return;
+    }
+    sectAudio.playTempleBell();
+    setSpeed(0);
+    setState(nextState);
   };
 
   const handleResolveEvent = (choiceId: string) => {
@@ -374,10 +473,44 @@ export default function App() {
       showToast(error);
       return;
     }
-    if (report?.victory) sectAudio.playBreakthrough();
-    else sectAudio.playTempleBell();
+    if (nextState.activeEvent) {
+      sectAudio.playTempleBell();
+      setSpeed(0);
+    } else if (report?.victory) {
+      sectAudio.playBreakthrough();
+    } else {
+      sectAudio.playTempleBell();
+    }
     setState(nextState);
     if (report) showToast(report.narrative);
+  };
+
+  const handlePatriarchBreakthrough = () => {
+    if (!state) return;
+    const { nextState, success, ascendedNow, message, error } = attemptPatriarchBreakthrough(state);
+    if (error) {
+      sectAudio.playTempleBell();
+      showToast(error);
+      return;
+    }
+    if (success) {
+      sectAudio.playBreakthrough();
+      if (ascendedNow) {
+        setSpeed(0);
+      }
+    } else {
+      sectAudio.playTempleBell();
+    }
+    setState(nextState);
+    showToast(message);
+  };
+
+  const handleAcknowledgeAscension = () => {
+    if (!state) return;
+    sectAudio.playJadeChime();
+    const nextState = acknowledgePatriarchAscension(state);
+    setState(nextState);
+    setAscensionModalOpen(false);
   };
 
   if (!state) {
@@ -392,10 +525,19 @@ export default function App() {
 
   const rates = calculateSeasonalRates(state);
   const totalPower = computeSectTotalPower(state);
+  const sectLuck = computeSectLuck(state);
   const discipleCap = getDiscipleCap(state);
   const readyBreakthroughCount = state.disciples.filter(
     (d) => d.realm < 5 && d.stage === 3 && d.exp >= d.maxExp
   ).length;
+  const patriarchExpPct =
+    state.patriarch.maxExp > 0
+      ? Math.min(100, Math.round((state.patriarch.exp / state.patriarch.maxExp) * 100))
+      : 100;
+  const patriarchReady =
+    !state.patriarch.ascended &&
+    state.patriarch.realm < 5 &&
+    state.patriarch.exp >= state.patriarch.maxExp;
 
   return (
     <div className="min-h-screen bg-[#182320] flex flex-col">
@@ -405,6 +547,7 @@ export default function App() {
         speed={speed}
         muted={muted}
         readyBreakthroughCount={readyBreakthroughCount}
+        patriarchReady={patriarchReady}
         onSelectTab={(tab) => {
           sectAudio.playWoodTap();
           setActiveTab(tab);
@@ -437,7 +580,37 @@ export default function App() {
             <span aria-hidden="true" className="text-[#221F1A]/25">
               ·
             </span>
-            <span className="text-[#595146]">掌门 {state.patriarchName}</span>
+            <button
+              type="button"
+              onClick={() => {
+                sectAudio.playWoodTap();
+                setActiveTab('ascension');
+              }}
+              className={`inline-flex items-center gap-1.5 text-left transition-colors hover:underline underline-offset-2 ${
+                patriarchReady
+                  ? 'text-[#B5332A] font-bold'
+                  : state.patriarch.ascended
+                    ? 'text-[#267262] font-semibold'
+                    : 'text-[#453F36] hover:text-[#B5332A]'
+              }`}
+              title="前往宗主飞升与门派气运专页"
+            >
+              <span>
+                宗主 {state.patriarchName}（{REALM_DATA[state.patriarch.realm].name}
+                {state.patriarch.ascended
+                  ? ' · 已飞升'
+                  : patriarchReady
+                    ? ' · 可渡劫破境'
+                    : ` ${patriarchExpPct}%`}
+                ）
+              </span>
+              <span aria-hidden="true" className="text-[#221F1A]/25">
+                ·
+              </span>
+              <span className="font-mono text-[#9A6B16] font-semibold">
+                气运 {sectLuck.currentLuck}
+              </span>
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1 font-mono text-xs">
@@ -490,6 +663,13 @@ export default function App() {
             onUpgradeBuilding={handleUpgradeBuilding}
             onAssignDisciple={handleAssignDisciple}
             onRecruitCandidate={handleRecruit}
+            onTestCandidate={handleTestCandidate}
+            onRejectCandidate={handleRejectCandidate}
+            onOpenTrialModal={() => {
+              sectAudio.playWoodTap();
+              setSpeed(0);
+              setTrialModalOpen(true);
+            }}
             onBatchRecruitAll={handleBatchRecruitAll}
             onRefreshCandidates={handleRefreshCandidates}
             onQuickBrewPill={handleBrewPill}
@@ -498,6 +678,10 @@ export default function App() {
               sectAudio.playWoodTap();
               setSelectedDiscipleId(dId);
               setActiveTab('disciples');
+            }}
+            onOpenAscensionModal={() => {
+              sectAudio.playWoodTap();
+              setActiveTab('ascension');
             }}
           />
         )}
@@ -517,7 +701,6 @@ export default function App() {
                 setSelectedDiscipleId(id);
               }}
               onAssignRole={handleAssignDisciple}
-              onSetTier={handleSetTier}
               onFeedPill={handleFeedPill}
               onBreakthrough={handleBreakthrough}
               onExpel={handleExpel}
@@ -529,6 +712,8 @@ export default function App() {
               onBatchFeedQiPills={handleBatchFeedQiPills}
               onBatchBreakthrough={handleBatchBreakthrough}
               onBatchExpel={handleBatchExpel}
+              onArrangeMarriage={handleArrangeMarriage}
+              onPrayForChild={handlePrayForChild}
             />
           </div>
         )}
@@ -560,12 +745,63 @@ export default function App() {
             <ExpeditionView state={state} onDispatch={handleDispatchExpedition} />
           </div>
         )}
+
+        {activeTab === 'ascension' && (
+          <div className="space-y-4">
+            {toast && (
+              <div className="paper-surface border border-[#B58225]/50 rounded-xl px-4 py-2.5 text-sm text-[#221F1A] font-medium">
+                {toast}
+              </div>
+            )}
+            <PatriarchAscensionView
+              state={state}
+              onAttemptBreakthrough={handlePatriarchBreakthrough}
+              onInspectDisciple={(dId) => {
+                sectAudio.playWoodTap();
+                setSelectedDiscipleId(dId);
+                setActiveTab('disciples');
+              }}
+              onGoToMap={() => {
+                sectAudio.playWoodTap();
+                setActiveTab('map');
+              }}
+            />
+          </div>
+        )}
       </main>
 
       <SectEventModal
         event={state.activeEvent}
         resources={state.resources}
+        disciples={state.disciples}
         onChoose={handleResolveEvent}
+      />
+
+      <PatriarchAscensionModal
+        open={
+          ascensionModalOpen ||
+          (state.patriarch.ascended && !state.patriarch.ascensionAcknowledged)
+        }
+        state={state}
+        onClose={() => setAscensionModalOpen(false)}
+        onAttemptBreakthrough={handlePatriarchBreakthrough}
+        onAcknowledgeAscension={handleAcknowledgeAscension}
+        onReturnTitle={handleReturnTitle}
+      />
+
+      <AnnualRecruitmentModal
+        open={
+          !state.activeEvent &&
+          !(state.patriarch.ascended && !state.patriarch.ascensionAcknowledged) &&
+          !ascensionModalOpen &&
+          (trialModalOpen || state.annualTrialPending)
+        }
+        state={state}
+        onTestOne={handleTestCandidate}
+        onTestAll={handleTestAllCandidates}
+        onAdmit={handleRecruit}
+        onReject={handleRejectCandidate}
+        onClose={handleCloseTrialModal}
       />
     </div>
   );

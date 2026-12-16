@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Swords, Compass, Check, Trophy, AlertTriangle } from 'lucide-react';
-import { CLASS_META, SECRET_REALMS, SECT_ASSETS } from '../cultivation/data';
+import { CLASS_META, SECRET_REALMS, SECT_ASSETS, SPECIAL_DESTINIES } from '../cultivation/data';
 import { computeDisciplePower, getRealmDisplay } from '../cultivation/engine';
 import { SecretRealmConfig, SectGameState } from '../cultivation/types';
 import { ResilientImage } from './ResilientImage';
+import { DisciplePortrait } from './DisciplePortrait';
 
 interface ExpeditionViewProps {
   state: SectGameState;
@@ -69,7 +70,7 @@ export function ExpeditionView({ state, onDispatch }: ExpeditionViewProps) {
               云海秘境 · 组队夺宝斩妖
             </h1>
             <p className="text-sm text-[#E4E0D4] leading-relaxed">
-              挑选最多 3 名精锐门人御剑探查上古遗迹。胜出可满载灵石、灵草、筑基丹与宗门声望，并大幅历练小队修为！
+              挑选最多 3 名精锐门人御剑探查上古遗迹。胜出可夺天地玄黄法宝与灵石灵草，历练归途更有概率触发老爷爷苏醒、随身空间、上古传承、入魔等修真奇遇！
             </p>
           </div>
           <div className="bg-[#182320]/90 border border-[#DFC99B]/40 rounded-xl px-4 py-3 text-xs text-[#F5F1E8] tabular-nums shrink-0">
@@ -154,16 +155,26 @@ export function ExpeditionView({ state, onDispatch }: ExpeditionViewProps) {
                     }`}
                   >
                     <div className="w-10 h-10 rounded-full overflow-hidden border border-[#221F1A]/15 shrink-0">
-                      <ResilientImage
-                        src={SECT_ASSETS.portraits[d.classType]}
-                        alt={d.name}
-                        objectPosition="object-top"
+                      <DisciplePortrait
+                        name={d.name}
+                        gender={d.gender}
+                        classType={d.classType}
+                        portrait={d.portrait}
+                        realm={d.realm}
                       />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-serif text-sm font-bold text-[#1E1B16] truncate">
                           {d.name}
+                          {d.specialDestiny && (
+                            <span
+                              className="ml-1.5 text-[11px] font-semibold"
+                              style={{ color: SPECIAL_DESTINIES[d.specialDestiny].colorHex }}
+                            >
+                              · {SPECIAL_DESTINIES[d.specialDestiny].name}
+                            </span>
+                          )}
                         </span>
                         {picked && <Check className="w-4 h-4 text-[#267262] shrink-0" />}
                       </div>

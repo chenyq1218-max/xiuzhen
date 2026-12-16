@@ -7,6 +7,7 @@ interface SectTopBarProps {
   speed: GameSpeed;
   muted: boolean;
   readyBreakthroughCount: number;
+  patriarchReady: boolean;
   onSelectTab: (tab: NavTab) => void;
   onSetSpeed: (speed: GameSpeed) => void;
   onStepSeason: () => void;
@@ -20,6 +21,7 @@ export function SectTopBar({
   speed,
   muted,
   readyBreakthroughCount,
+  patriarchReady,
   onSelectTab,
   onSetSpeed,
   onStepSeason,
@@ -34,6 +36,14 @@ export function SectTopBar({
     },
     { id: 'alchemy', label: '丹器库房' },
     { id: 'expedition', label: '秘境历练' },
+    {
+      id: 'ascension',
+      label: state.patriarch.ascended
+        ? '宗主飞升 (已飞升)'
+        : patriarchReady
+          ? '宗主飞升 (可渡劫!)'
+          : '宗主飞升',
+    },
   ];
 
   return (

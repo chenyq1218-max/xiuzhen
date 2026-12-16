@@ -9,7 +9,6 @@ import { SectTopBar } from './components/SectTopBar';
 import { SEASONS, SECT_RANKS } from './cultivation/data';
 import {
   advanceSeason,
-  appointSectTitle,
   assignDiscipleRole,
   attemptBreakthrough,
   autoEquipBestForDisciple,
@@ -49,7 +48,6 @@ import {
   SecretRealmConfig,
   SectDoctrineId,
   SectGameState,
-  SectTitle,
 } from './cultivation/types';
 
 export default function App() {
@@ -274,24 +272,15 @@ export default function App() {
 
   const handleSetTier = (discipleId: string, tier: DiscipleTier) => {
     if (!state) return;
-    const { nextState, message } = setDiscipleTier(state, discipleId, tier);
-    sectAudio.playWoodTap();
-    setState(nextState);
-    showToast(message);
-  };
-
-  const handleAppointTitle = (discipleId: string, title: SectTitle | null) => {
-    if (!state) return;
-    const { nextState, error, message } = appointSectTitle(state, discipleId, title);
+    const { nextState, message, error } = setDiscipleTier(state, discipleId, tier);
     if (error) {
       sectAudio.playTempleBell();
       showToast(error);
       return;
     }
-    if (title) sectAudio.playBreakthrough();
-    else sectAudio.playWoodTap();
+    sectAudio.playWoodTap();
     setState(nextState);
-    if (message) showToast(message);
+    showToast(message);
   };
 
   const handleBatchAutoAssign = (ids?: string[]) => {
@@ -535,7 +524,6 @@ export default function App() {
               onEquipArtifact={handleEquipArtifact}
               onUnequipArtifact={handleUnequipArtifact}
               onAutoEquipBest={handleAutoEquipBest}
-              onAppointTitle={handleAppointTitle}
               onBatchAutoAssign={handleBatchAutoAssign}
               onBatchSetTier={handleBatchSetTier}
               onBatchFeedQiPills={handleBatchFeedQiPills}

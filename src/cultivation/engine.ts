@@ -67,8 +67,17 @@ export function getElderCap(state: SectGameState): number {
 }
 
 export function getDiscipleCap(state: SectGameState): number {
-  // Generous cap so players can grow a bustling sect with 杂役 / 外门 / 内门 + 十大弟子!
-  return 8 + state.buildings.hall.level * 4;
+  // 门人总上限 = 8 + 宗门大殿等级 × 20
+  return 8 + state.buildings.hall.level * 20;
+}
+
+export function getTierCaps(state: SectGameState): Record<DiscipleTier, number> {
+  // 杂役 : 外门 : 内门 = 4 : 3 : 3，且三者之和严格等于门人总上限
+  const total = getDiscipleCap(state);
+  const outer = Math.round(total * 0.3);
+  const inner = Math.round(total * 0.3);
+  const servant = total - outer - inner;
+  return { servant, outer, inner };
 }
 
 export function getBuildingWorkerCap(state: SectGameState, bId: BuildingId): number {
@@ -85,7 +94,10 @@ export function getUpgradeCost(bId: BuildingId, currentLevel: number): { stones:
   };
 }
 
-export function computeDisciplePower(
+/**
+ * 不含尊位倍率的基础综合战力，用于圣子/圣女/长老的公平战力排序，避免尊位加成造成循环震荡
+ */
+export function computeDiscipleBasePower(
   d: Disciple,
   doctrine: SectDoctrineId,
   arenaLevel: number
@@ -105,13 +117,6 @@ export function computeDisciplePower(
     return mult;
   }, 1);
 
-  const titleMult =
-    d.title === 'saint_son' || d.title === 'saint_daughter'
-      ? 1.25
-      : d.title === 'elder'
-        ? 1.2
-        : 1.0;
-
   const arenaBonus = 1 + (arenaLevel - 1) * 0.06;
   const doctrineMult = doctrine === 'sword' ? 1.2 : 1.0;
   const injuryMult = d.injuredSeasons > 0 ? 0.65 : 1.0;
@@ -119,11 +124,150 @@ export function computeDisciplePower(
   return Math.round(
     (realmBase * stageMult * classMult * rootMult + traitFlat + equipFlat) *
       equipClassSkillMult *
-      titleMult *
       arenaBonus *
       doctrineMult *
       injuryMult
   );
+}
+
+export function computeDisciplePower(
+  d: Disciple,
+  doctrine: SectDoctrineId,
+  arenaLevel: number
+): number {
+  const base = computeDiscipleBasePower(d, doctrine, arenaLevel);
+  const titleMult =
+    d.title === 'saint_son' || d.title === 'saint_daughter'
+      ? 1.25
+      : d.title === 'elder'
+        ? 1.2
+        : 1.0;
+
+  return Math.round(base * titleMult);
+}
+
+/**
+ * 按真实综合战力（不含尊位倍率）自动评定并替换 宗门圣子(1) / 宗门圣女(1) / 护法长老(elderCap)
+ */
+export function reconcileSectTitles(
+  state: SectGameState,
+  logChanges = true
+): { nextState: SectGameState; changes: string[] } {
+  const arenaLv = state.buildings.arena.level;
+  const elderCap = getElderCap(state);
+
+  const basePowerMap = new Map<string, number>();
+  for (const d of state.disciples) {
+    basePowerMap.set(d.id, computeDiscipleBasePower(d, state.doctrine, arenaLv));
+  }
+
+  const compareByStrength = (preferredTitle: SectTitle) => (a: Disciple, b: Disciple) => {
+    const bpDiff = (basePowerMap.get(b.id) ?? 0) - (basePowerMap.get(a.id) ?? 0);
+    if (bpDiff !== 0) return bpDiff;
+    if (b.realm !== a.realm) return b.realm - a.realm;
+    if (b.stage !== a.stage) return b.stage - a.stage;
+    // Tie-breaker: keep incumbent to avoid flicker
+    if (a.title === preferredTitle && b.title !== preferredTitle) return -1;
+    if (b.title === preferredTitle && a.title !== preferredTitle) return 1;
+    return 0;
+  };
+
+  const innerMales = state.disciples
+    .filter((d) => d.tier === 'inner' && d.gender === '男')
+    .sort(compareByStrength('saint_son'));
+  const saintSonId = innerMales[0]?.id ?? null;
+
+  const innerFemales = state.disciples
+    .filter((d) => d.tier === 'inner' && d.gender === '女')
+    .sort(compareByStrength('saint_daughter'));
+  const saintDaughterId = innerFemales[0]?.id ?? null;
+
+  const elderCandidates = state.disciples
+    .filter(
+      (d) =>
+        d.tier === 'inner' &&
+        d.realm >= 1 &&
+        d.id !== saintSonId &&
+        d.id !== saintDaughterId
+    )
+    .sort(compareByStrength('elder'));
+  const elderIds = new Set(elderCandidates.slice(0, elderCap).map((d) => d.id));
+
+  const prevSaintSon = state.disciples.find((d) => d.title === 'saint_son') ?? null;
+  const prevSaintDaughter = state.disciples.find((d) => d.title === 'saint_daughter') ?? null;
+  const prevElderIds = new Set(state.disciples.filter((d) => d.title === 'elder').map((d) => d.id));
+
+  const changes: string[] = [];
+  let anyChanged = false;
+
+  const nextDisciples = state.disciples.map((d) => {
+    const nextTitle: SectTitle | null =
+      d.id === saintSonId
+        ? 'saint_son'
+        : d.id === saintDaughterId
+          ? 'saint_daughter'
+          : elderIds.has(d.id)
+            ? 'elder'
+            : null;
+    if (nextTitle !== d.title) {
+      anyChanged = true;
+    }
+    const updated: Disciple = { ...d, title: nextTitle };
+    updated.power = computeDisciplePower(updated, state.doctrine, arenaLv);
+    return updated;
+  });
+
+  if (logChanges && anyChanged) {
+    const newSaintSon = nextDisciples.find((d) => d.id === saintSonId) ?? null;
+    if (newSaintSon && newSaintSon.id !== prevSaintSon?.id) {
+      changes.push(
+        prevSaintSon
+          ? `尊位更迭：${newSaintSon.name} 战力超群，自动接替 ${prevSaintSon.name} 荣登【宗门圣子】之位！`
+          : `尊位册立：内门翘楚 ${newSaintSon.name} 战力冠绝男修，自动继任【宗门圣子】！`
+      );
+    }
+
+    const newSaintDaughter = nextDisciples.find((d) => d.id === saintDaughterId) ?? null;
+    if (newSaintDaughter && newSaintDaughter.id !== prevSaintDaughter?.id) {
+      changes.push(
+        prevSaintDaughter
+          ? `尊位更迭：${newSaintDaughter.name} 战力卓绝，自动接替 ${prevSaintDaughter.name} 荣登【宗门圣女】之位！`
+          : `尊位册立：内门才女 ${newSaintDaughter.name} 战力冠绝女修，自动继任【宗门圣女】！`
+      );
+    }
+
+    for (const eId of elderIds) {
+      if (!prevElderIds.has(eId)) {
+        const newbie = nextDisciples.find((d) => d.id === eId);
+        if (newbie) {
+          const replaced = state.disciples.find(
+            (d) => d.title === 'elder' && !elderIds.has(d.id) && d.id !== saintSonId && d.id !== saintDaughterId
+          );
+          changes.push(
+            replaced
+              ? `长老更迭：${newbie.name} 实力压倒同侪，自动替换 ${replaced.name} 晋升【护法长老】！`
+              : `长老晋升：${newbie.name} 筑基有成且战力出众，自动入选【护法长老】团！`
+          );
+        }
+      }
+    }
+  }
+
+  const newLogs: ChronicleEntry[] = changes.map((text) => ({
+    id: uid('log'),
+    year: state.year,
+    season: state.season,
+    category: 'SECT',
+    text,
+  }));
+
+  const nextState: SectGameState = {
+    ...state,
+    disciples: nextDisciples,
+    chronicle: newLogs.length > 0 ? [...newLogs, ...state.chronicle].slice(0, 70) : state.chronicle,
+  };
+
+  return { nextState, changes };
 }
 
 export function computeSectTotalPower(state: SectGameState): number {
@@ -299,12 +443,13 @@ export function migrateSectState(raw: SectGameState): SectGameState {
     ? raw.artifacts
     : [generateArtifact('灵品', raw.year || 1, 'weapon')];
 
-  return {
+  const migratedState: SectGameState = {
     ...raw,
     buildings,
     disciples,
     artifacts,
   };
+  return reconcileSectTitles(migratedState, false).nextState;
 }
 
 export function saveSectState(state: SectGameState) {
@@ -647,8 +792,9 @@ export function createInitialSectState(
     expeditionCooldown: 0,
   };
 
-  saveSectState(initial);
-  return initial;
+  const syncedInitial = reconcileSectTitles(initial, false).nextState;
+  saveSectState(syncedInitial);
+  return syncedInitial;
 }
 
 export function calculateSeasonalRates(state: SectGameState): {
@@ -1030,9 +1176,10 @@ export function advanceSeason(state: SectGameState): {
     chronicle: [...newLogs, ...state.chronicle].slice(0, 70),
   };
 
-  const triggeredEvent = maybeTriggerSectEvent(interimState);
+  const { nextState: titledState } = reconcileSectTitles(interimState, true);
+  const triggeredEvent = maybeTriggerSectEvent(titledState);
   const finalState: SectGameState = {
-    ...interimState,
+    ...titledState,
     activeEvent: triggeredEvent,
   };
 
@@ -1078,13 +1225,14 @@ export function upgradeBuilding(state: SectGameState, bId: BuildingId): {
     text: `耗费 ${cost.stones} 灵石与 ${cost.herbs} 灵草，将【${cfg.name}】修葺至 Lv.${currentLevel + 1}！`,
   };
 
-  const nextState: SectGameState = {
+  const rawNextState: SectGameState = {
     ...state,
     buildings: nextBuildings,
     resources: nextResources,
     disciples: updatedDisciples,
     chronicle: [log, ...state.chronicle].slice(0, 70),
   };
+  const { nextState } = reconcileSectTitles(rawNextState, true);
   saveSectState(nextState);
   return { nextState };
 }
@@ -1201,13 +1349,17 @@ export function equipArtifact(
     return updated;
   });
 
-  const nextState: SectGameState = {
+  const rawNext: SectGameState = {
     ...state,
     disciples,
     artifacts: state.artifacts.filter((a) => a.id !== artifactId),
   };
+  const { nextState, changes } = reconcileSectTitles(rawNext, true);
   saveSectState(nextState);
-  return { nextState, message: `${disc.name} 已佩戴【${art.rarity} · ${art.name}】！` };
+  return {
+    nextState,
+    message: `${disc.name} 已佩戴【${art.rarity} · ${art.name}】！${changes.length > 0 ? ` ${changes[0]}` : ''}`,
+  };
 }
 
 export function unequipArtifact(
@@ -1230,11 +1382,12 @@ export function unequipArtifact(
     return updated;
   });
 
-  const nextState: SectGameState = {
+  const rawNext: SectGameState = {
     ...state,
     disciples,
     artifacts: [art, ...state.artifacts],
   };
+  const { nextState } = reconcileSectTitles(rawNext, true);
   saveSectState(nextState);
   return { nextState, message: `已为 ${disc.name} 卸下「${art.name}」并放回库房。` };
 }
@@ -1271,15 +1424,16 @@ export function autoEquipBestForDisciple(
     return updated;
   });
 
-  const nextState: SectGameState = {
+  const rawNext: SectGameState = {
     ...state,
     disciples,
     artifacts: state.artifacts.filter((a) => !pickedIds.has(a.id)),
   };
+  const { nextState, changes } = reconcileSectTitles(rawNext, true);
   saveSectState(nextState);
   return {
     nextState,
-    message: `已为 ${disc.name} 一键佩戴 ${picked.map((p) => p.name).join('、')}！`,
+    message: `已为 ${disc.name} 一键佩戴 ${picked.map((p) => p.name).join('、')}！${changes.length > 0 ? ` ${changes[0]}` : ''}`,
   };
 }
 
@@ -1305,13 +1459,29 @@ export function recruitCandidate(
     return { nextState: state, error: `灵石不足，拜山安家费需 ${cand.recruitCost} 灵石。` };
   }
 
-  const resolvedTier: DiscipleTier =
+  const tierCaps = getTierCaps(state);
+  const tierCounts: Record<DiscipleTier, number> = {
+    servant: state.disciples.filter((d) => d.tier === 'servant').length,
+    outer: state.disciples.filter((d) => d.tier === 'outer').length,
+    inner: state.disciples.filter((d) => d.tier === 'inner').length,
+  };
+
+  const preferredTier: DiscipleTier =
     initialTier ??
     (cand.rootGrade === '天灵根' || cand.rootGrade === '单灵根'
       ? 'inner'
       : cand.rootGrade === '双灵根'
         ? 'outer'
         : 'servant');
+
+  // If preferred tier is at its 4:3:3 cap, gracefully place into an available tier
+  const fallbackOrder: Record<DiscipleTier, DiscipleTier[]> = {
+    inner: ['inner', 'outer', 'servant'],
+    outer: ['outer', 'servant', 'inner'],
+    servant: ['servant', 'outer', 'inner'],
+  };
+  const resolvedTier =
+    fallbackOrder[preferredTier].find((t) => tierCounts[t] < tierCaps[t]) ?? preferredTier;
 
   const newDisc: Disciple = {
     id: uid('disc'),
@@ -1347,7 +1517,7 @@ export function recruitCandidate(
     text: `接引山门喜添新徒！【${TIER_META[resolvedTier].shortLabel} · ${cand.rootGrade}】${cand.name} 正式拜入「${state.sectName}」。`,
   };
 
-  const nextState: SectGameState = {
+  const rawNext: SectGameState = {
     ...state,
     resources: {
       ...state.resources,
@@ -1358,6 +1528,7 @@ export function recruitCandidate(
     candidates: state.candidates.filter((c) => c.id !== candidateId),
     chronicle: [log, ...state.chronicle].slice(0, 70),
   };
+  const { nextState } = reconcileSectTitles(rawNext, true);
   saveSectState(nextState);
   return { nextState };
 }
@@ -1410,13 +1581,22 @@ export function setDiscipleTier(
   state: SectGameState,
   discipleId: string,
   newTier: DiscipleTier
-): { nextState: SectGameState; message: string } {
+): { nextState: SectGameState; message: string; error?: string } {
   const target = state.disciples.find((d) => d.id === discipleId);
-  if (!target) return { nextState: state, message: '未找到该弟子。' };
+  if (!target) return { nextState: state, message: '未找到该弟子。', error: '未找到该弟子。' };
+  if (target.tier === newTier) {
+    return { nextState: state, message: `${target.name} 当前已是【${TIER_META[newTier].label}】。` };
+  }
+
+  const tierCaps = getTierCaps(state);
+  const currentInNewTier = state.disciples.filter((d) => d.tier === newTier).length;
+  if (currentInNewTier >= tierCaps[newTier]) {
+    const err = `【${TIER_META[newTier].label}】名额已满（${currentInNewTier}/${tierCaps[newTier]}人，按 4:3:3 编制），请先升级宗门大殿或调出名额。`;
+    return { nextState: state, message: err, error: err };
+  }
 
   const disciples = state.disciples.map((d) => {
     if (d.id !== discipleId) return d;
-    // Demoting out of Inner clears any Sect Title
     const title = newTier === 'inner' ? d.title : null;
     const updated: Disciple = {
       ...d,
@@ -1431,9 +1611,12 @@ export function setDiscipleTier(
     return updated;
   });
 
-  const nextState: SectGameState = { ...state, disciples };
+  const { nextState, changes } = reconcileSectTitles({ ...state, disciples }, true);
   saveSectState(nextState);
-  return { nextState, message: `${target.name} 已调整为【${TIER_META[newTier].label}】。` };
+  return {
+    nextState,
+    message: `${target.name} 已调整为【${TIER_META[newTier].label}】。${changes.length > 0 ? ` ${changes[0]}` : ''}`,
+  };
 }
 
 export function batchSetTier(
@@ -1448,9 +1631,27 @@ export function batchSetTier(
   if (eligible.length === 0) {
     return { nextState: state, message: '没有可批量变更阶层的杂役/外门弟子（内门弟子受独立保护）。' };
   }
-  const eligibleIds = new Set(eligible.map((d) => d.id));
+
+  const tierCaps = getTierCaps(state);
+  const currentInNewTier = state.disciples.filter((d) => d.tier === newTier).length;
+  const freeSlots = tierCaps[newTier] - currentInNewTier;
+  if (freeSlots <= 0) {
+    return {
+      nextState: state,
+      message: `【${TIER_META[newTier].label}】编制已满（${currentInNewTier}/${tierCaps[newTier]}人），请先升级宗门大殿扩容。`,
+    };
+  }
+
+  // Promote strongest first when moving up; demote weakest first when moving to servant
+  const sortedEligible = [...eligible].sort((a, b) =>
+    newTier === 'servant' ? a.power - b.power : b.power - a.power
+  );
+  const toMove = sortedEligible.slice(0, freeSlots);
+  const moveIds = new Set(toMove.map((d) => d.id));
+  const skipped = eligible.length - toMove.length;
+
   const disciples = state.disciples.map((d) =>
-    eligibleIds.has(d.id) ? { ...d, tier: newTier } : d
+    moveIds.has(d.id) ? { ...d, tier: newTier } : d
   );
 
   const log: ChronicleEntry = {
@@ -1458,18 +1659,21 @@ export function batchSetTier(
     year: state.year,
     season: state.season,
     category: 'SECT',
-    text: `掌门下达门规敕令：批量将 ${eligible.length} 名弟子编入【${TIER_META[newTier].label}】。`,
+    text: `掌门下达门规敕令：批量将 ${toMove.length} 名弟子编入【${TIER_META[newTier].label}】。`,
   };
 
-  const nextState: SectGameState = {
+  const rawNext: SectGameState = {
     ...state,
     disciples,
     chronicle: [log, ...state.chronicle].slice(0, 70),
   };
+  const { nextState, changes } = reconcileSectTitles(rawNext, true);
   saveSectState(nextState);
   return {
     nextState,
-    message: `已批量将 ${eligible.length} 名弟子编入【${TIER_META[newTier].label}】！`,
+    message: `已批量将 ${toMove.length} 名弟子编入【${TIER_META[newTier].label}】${
+      skipped > 0 ? `（其余 ${skipped} 人因该阶层编制已满未变更）` : ''
+    }！${changes.length > 0 ? ` ${changes[0]}` : ''}`,
   };
 }
 
@@ -1856,13 +2060,17 @@ export function feedDisciplePill(
       updated.power = computeDisciplePower(updated, state.doctrine, state.buildings.arena.level);
       return updated;
     });
-    const nextState: SectGameState = {
+    const rawNext: SectGameState = {
       ...state,
       resources: { ...state.resources, qiPills: state.resources.qiPills - 1 },
       disciples,
     };
+    const { nextState, changes } = reconcileSectTitles(rawNext, true);
     saveSectState(nextState);
-    return { nextState, message: `${disc.name} 服下聚气丹，修为精进 +${gain}！` };
+    return {
+      nextState,
+      message: `${disc.name} 服下聚气丹，修为精进 +${gain}！${changes.length > 0 ? ` ${changes[0]}` : ''}`,
+    };
   }
 
   if (state.resources.longevityPills < 1) {
@@ -1880,12 +2088,13 @@ export function feedDisciplePill(
     category: 'SECT',
     text: `掌门赐下珍贵延寿金丹，${disc.name} 寿元暴增 45 年且旧伤尽愈！`,
   };
-  const nextState: SectGameState = {
+  const rawNext: SectGameState = {
     ...state,
     resources: { ...state.resources, longevityPills: state.resources.longevityPills - 1 },
     disciples,
     chronicle: [log, ...state.chronicle].slice(0, 70),
   };
+  const { nextState } = reconcileSectTitles(rawNext, true);
   saveSectState(nextState);
   return { nextState, message: `${disc.name} 服下延寿丹，寿元 +45 年！` };
 }
@@ -1966,7 +2175,7 @@ export function attemptBreakthrough(
     text: message,
   };
 
-  const nextState: SectGameState = {
+  const rawNext: SectGameState = {
     ...state,
     resources: {
       ...state.resources,
@@ -1980,8 +2189,13 @@ export function attemptBreakthrough(
     chronicle: [log, ...state.chronicle].slice(0, 70),
   };
 
+  const { nextState, changes } = reconcileSectTitles(rawNext, true);
   saveSectState(nextState);
-  return { nextState, success, message };
+  return {
+    nextState,
+    success,
+    message: `${message}${changes.length > 0 ? ` ${changes[0]}` : ''}`,
+  };
 }
 
 export function expelDisciple(state: SectGameState, discipleId: string): SectGameState {
@@ -2003,12 +2217,13 @@ export function expelDisciple(state: SectGameState, discipleId: string): SectGam
     text: `掌门收回身份玉牌，将 ${target.name} 礼送出山门${recovered.length > 0 ? `，收回 ${recovered.length} 件法器` : ''}。`,
   };
 
-  const nextState: SectGameState = {
+  const rawNext: SectGameState = {
     ...state,
     disciples: remaining,
     artifacts: [...recovered, ...state.artifacts],
     chronicle: [log, ...state.chronicle].slice(0, 70),
   };
+  const { nextState } = reconcileSectTitles(rawNext, true);
   saveSectState(nextState);
   return nextState;
 }
@@ -2135,7 +2350,7 @@ export function resolveSectEvent(
     text: outcomeMessage,
   };
 
-  const nextState: SectGameState = {
+  const rawNext: SectGameState = {
     ...state,
     resources,
     disciples,
@@ -2143,6 +2358,7 @@ export function resolveSectEvent(
     activeEvent: null,
     chronicle: [log, ...state.chronicle].slice(0, 70),
   };
+  const { nextState } = reconcileSectTitles(rawNext, true);
   saveSectState(nextState);
   return { nextState, outcomeMessage };
 }
@@ -2255,7 +2471,7 @@ export function runExpedition(
     text: narrative,
   };
 
-  const nextState: SectGameState = {
+  const rawNext: SectGameState = {
     ...state,
     resources: {
       ...state.resources,
@@ -2275,6 +2491,7 @@ export function runExpedition(
     chronicle: [log, ...state.chronicle].slice(0, 70),
   };
 
+  const { nextState } = reconcileSectTitles(rawNext, true);
   saveSectState(nextState);
   return { nextState, report };
 }

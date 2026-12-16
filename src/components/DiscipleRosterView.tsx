@@ -26,11 +26,13 @@ import {
   TITLE_META,
 } from '../cultivation/data';
 import {
+  computeDiscipleBasePower,
   getBreakthroughChance,
   getDiscipleCap,
   getEffectiveMaxAge,
   getElderCap,
   getRealmDisplay,
+  getTierCaps,
   getTopTenDisciples,
   getTopTenRankOf,
 } from '../cultivation/engine';
@@ -38,7 +40,6 @@ import {
   BuildingId,
   DiscipleTier,
   SectGameState,
-  SectTitle,
 } from '../cultivation/types';
 import { ResilientImage } from './ResilientImage';
 
@@ -54,7 +55,6 @@ interface DiscipleRosterViewProps {
   onEquipArtifact: (discipleId: string, artifactId: string) => void;
   onUnequipArtifact: (discipleId: string, artifactId: string) => void;
   onAutoEquipBest: (discipleId: string) => void;
-  onAppointTitle: (discipleId: string, title: SectTitle | null) => void;
   onBatchAutoAssign: (ids?: string[]) => void;
   onBatchSetTier: (ids: string[], tier: DiscipleTier) => void;
   onBatchFeedQiPills: (ids?: string[]) => void;
@@ -74,7 +74,6 @@ export function DiscipleRosterView({
   onEquipArtifact,
   onUnequipArtifact,
   onAutoEquipBest,
-  onAppointTitle,
   onBatchAutoAssign,
   onBatchSetTier,
   onBatchFeedQiPills,
@@ -125,25 +124,47 @@ export function DiscipleRosterView({
   };
 
   const cap = getDiscipleCap(state);
+  const tierCaps = getTierCaps(state);
   const innerCount = state.disciples.filter((d) => d.tier === 'inner').length;
   const outerCount = state.disciples.filter((d) => d.tier === 'outer').length;
   const servantCount = state.disciples.filter((d) => d.tier === 'servant').length;
+  const tierCounts: Record<DiscipleTier, number> = {
+    inner: innerCount,
+    outer: outerCount,
+    servant: servantCount,
+  };
+
+  const arenaLv = state.buildings.arena.level;
+  const getBasePower = (d: (typeof state.disciples)[number]) =>
+    computeDiscipleBasePower(d, state.doctrine, arenaLv);
 
   const topTen = getTopTenDisciples(state);
   const saintSon = state.disciples.find((d) => d.title === 'saint_son') ?? null;
   const saintDaughter = state.disciples.find((d) => d.title === 'saint_daughter') ?? null;
-  const elders = state.disciples.filter((d) => d.title === 'elder');
+  const elders = state.disciples
+    .filter((d) => d.title === 'elder')
+    .sort((a, b) => getBasePower(b) - getBasePower(a));
   const elderCap = getElderCap(state);
 
-  const eligibleSaintSons = state.disciples.filter(
-    (d) => d.tier === 'inner' && d.gender === '男' && d.title !== 'saint_son'
-  );
-  const eligibleSaintDaughters = state.disciples.filter(
-    (d) => d.tier === 'inner' && d.gender === '女' && d.title !== 'saint_daughter'
-  );
-  const eligibleElders = state.disciples.filter(
-    (d) => d.tier === 'inner' && d.realm >= 1 && d.title !== 'elder'
-  );
+  const saintSonChallengers = state.disciples
+    .filter((d) => d.tier === 'inner' && d.gender === '男' && d.title !== 'saint_son')
+    .sort((a, b) => getBasePower(b) - getBasePower(a))
+    .slice(0, 3);
+  const saintDaughterChallengers = state.disciples
+    .filter((d) => d.tier === 'inner' && d.gender === '女' && d.title !== 'saint_daughter')
+    .sort((a, b) => getBasePower(b) - getBasePower(a))
+    .slice(0, 3);
+  const elderChallengers = state.disciples
+    .filter(
+      (d) =>
+        d.tier === 'inner' &&
+        d.realm >= 1 &&
+        d.title !== 'elder' &&
+        d.title !== 'saint_son' &&
+        d.title !== 'saint_daughter'
+    )
+    .sort((a, b) => getBasePower(b) - getBasePower(a))
+    .slice(0, 3);
 
   return (
     <div className="space-y-5">
@@ -175,7 +196,7 @@ export function DiscipleRosterView({
         </div>
 
         <div className="text-xs font-mono text-[#E3DEC9] tabular-nums">
-          内门 {innerCount} · 外门 {outerCount} · 杂役 {servantCount} · 护法长老 {elders.length}/{elderCap}
+          内门 {innerCount}/{tierCaps.inner} · 外门 {outerCount}/{tierCaps.outer} · 杂役 {servantCount}/{tierCaps.servant} · 长老 {elders.length}/{elderCap}
         </div>
       </div>
 
@@ -189,10 +210,10 @@ export function DiscipleRosterView({
               <div className="flex items-center gap-1.5 flex-wrap">
                 {(
                   [
-                    { id: 'all', label: `全部 (${state.disciples.length})` },
-                    { id: 'inner', label: `内门 (${innerCount})` },
-                    { id: 'outer', label: `外门 (${outerCount})` },
-                    { id: 'servant', label: `杂役 (${servantCount})` },
+                    { id: 'all', label: `全部 (${state.disciples.length}/${cap})` },
+                    { id: 'inner', label: `内门 (${innerCount}/${tierCaps.inner})` },
+                    { id: 'outer', label: `外门 (${outerCount}/${tierCaps.outer})` },
+                    { id: 'servant', label: `杂役 (${servantCount}/${tierCaps.servant})` },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -202,7 +223,7 @@ export function DiscipleRosterView({
                       setTierFilter(tab.id);
                       setCheckedIds([]);
                     }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap tabular-nums ${
                       tierFilter === tab.id
                         ? 'bg-[#182320] text-[#E8CA83]'
                         : 'bg-[#EAE3D2] text-[#3B352C] hover:bg-[#DFD6C0]'
@@ -213,7 +234,7 @@ export function DiscipleRosterView({
                 ))}
               </div>
               <span className="text-[11px] text-[#645C50]">
-                内门享独立精养 · 杂役与外门可批量调度
+                编制比例 4:3:3 · 杂役与外门可批量调度
               </span>
             </div>
 
@@ -494,23 +515,30 @@ export function DiscipleRosterView({
 
               <div className="p-5 space-y-5">
                 {/* Disciple Tier Switcher (杂役 / 外门 / 内门) */}
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[#1E1B16]">门派阶层编制</span>
                   <div className="inline-flex items-center gap-1">
-                    {(['servant', 'outer', 'inner'] as const).map((tierKey) => (
-                      <button
-                        key={tierKey}
-                        type="button"
-                        onClick={() => onSetTier(activeDisciple.id, tierKey)}
-                        className={`px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                          activeDisciple.tier === tierKey
-                            ? 'bg-[#182320] text-[#E8CA83]'
-                            : 'bg-[#EAE3D2] text-[#453F36] hover:bg-[#DFD6C0]'
-                        }`}
-                      >
-                        {TIER_META[tierKey].shortLabel}
-                      </button>
-                    ))}
+                    {(['servant', 'outer', 'inner'] as const).map((tierKey) => {
+                      const isCurrent = activeDisciple.tier === tierKey;
+                      const isFull = !isCurrent && tierCounts[tierKey] >= tierCaps[tierKey];
+                      return (
+                        <button
+                          key={tierKey}
+                          type="button"
+                          disabled={isFull}
+                          onClick={() => onSetTier(activeDisciple.id, tierKey)}
+                          className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap tabular-nums ${
+                            isCurrent
+                              ? 'bg-[#182320] text-[#E8CA83]'
+                              : isFull
+                                ? 'bg-[#DDD5C3] text-[#8B8273] cursor-not-allowed'
+                                : 'bg-[#EAE3D2] text-[#453F36] hover:bg-[#DFD6C0]'
+                          }`}
+                        >
+                          {TIER_META[tierKey].shortLabel} ({tierCounts[tierKey]}/{tierCaps[tierKey]})
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -800,17 +828,17 @@ export function DiscipleRosterView({
       ) : (
         /* VIEW 2: SECT HONOR HALL — 圣子 / 圣女 / 长老 / 十大弟子榜 */
         <div className="space-y-5">
-          {/* Top Ceremonial Titles Grid */}
+          {/* Top Ceremonial Titles Grid (Auto-replaced by combat power) */}
           <section className="grid lg:grid-cols-3 gap-5">
             {/* 宗门圣子 */}
             <div className="paper-surface rounded-2xl border border-[#B5332A]/35 p-5 flex flex-col justify-between gap-4">
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h2 className="font-serif text-xl font-bold text-[#B5332A] flex items-center gap-1.5">
                     <Crown className="w-4 h-4" />
                     <span>宗门圣子</span>
                   </h2>
-                  <span className="text-[11px] text-[#645C50]">限 1 席 · 内门男修</span>
+                  <span className="text-[11px] text-[#645C50]">限 1 席 · 战力第 1 自动继任</span>
                 </div>
                 <p className="text-xs text-[#595146]">{TITLE_META.saint_son.bonusText}</p>
 
@@ -830,37 +858,53 @@ export function DiscipleRosterView({
                       <div className="text-xs text-[#595146] tabular-nums">
                         {getRealmDisplay(saintSon.realm, saintSon.stage)} · 战力 {saintSon.power}
                       </div>
+                      <div className="text-[11px] font-mono text-[#7A7163] tabular-nums">
+                        裸战力 {getBasePower(saintSon)}（不含尊位倍率）
+                      </div>
                       <button
                         type="button"
-                        onClick={() => onAppointTitle(saintSon.id, null)}
-                        className="text-[11px] text-[#8C3B35] hover:underline pt-1"
+                        onClick={() => {
+                          onSelectDisciple(saintSon.id);
+                          setViewMode('roster');
+                        }}
+                        className="text-[11px] text-[#267262] font-medium hover:underline pt-0.5"
                       >
-                        卸任圣子
+                        查看与配装
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <p className="text-xs text-[#7A7163] py-4">当前圣子席位空缺，请从内门男弟子中册封。</p>
+                  <p className="text-xs text-[#7A7163] py-4">
+                    当前暂无内门男弟子；一旦晋升或招入内门男修，战力最高者将自动继任圣子。
+                  </p>
                 )}
               </div>
 
               <div className="pt-3 border-t border-[#221F1A]/10 space-y-1.5">
-                <div className="text-xs text-[#595146]">改封 / 册封内门男弟子：</div>
-                {eligibleSaintSons.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {eligibleSaintSons.map((d) => (
+                <div className="text-xs text-[#595146]">圣子战力替补顺位（超越现任即自动替换）：</div>
+                {saintSonChallengers.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {saintSonChallengers.map((d, idx) => (
                       <button
                         key={d.id}
                         type="button"
-                        onClick={() => onAppointTitle(d.id, 'saint_son')}
-                        className="px-2.5 py-1 rounded bg-[#EAE3D2] hover:bg-[#B5332A] hover:text-white text-xs text-[#1E1B16] transition-colors"
+                        onClick={() => {
+                          onSelectDisciple(d.id);
+                          setViewMode('roster');
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#EAE3D2]/80 hover:bg-[#DFD6C0] flex items-center justify-between text-xs text-[#1E1B16] transition-colors tabular-nums"
                       >
-                        册封 {d.name}
+                        <span className="truncate">
+                          顺位 {idx + 1} · <strong>{d.name}</strong> ({getRealmDisplay(d.realm, d.stage)})
+                        </span>
+                        <span className="font-mono text-[#9A6B16] shrink-0 ml-2">
+                          裸战力 {getBasePower(d)}
+                        </span>
                       </button>
                     ))}
                   </div>
                 ) : (
-                  <p className="text-[11px] text-[#7A7163]">暂无其他候选内门男弟子。</p>
+                  <p className="text-[11px] text-[#7A7163]">暂无其他内门男弟子候补。</p>
                 )}
               </div>
             </div>
@@ -868,12 +912,12 @@ export function DiscipleRosterView({
             {/* 宗门圣女 */}
             <div className="paper-surface rounded-2xl border border-[#9E2A5C]/35 p-5 flex flex-col justify-between gap-4">
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h2 className="font-serif text-xl font-bold text-[#9E2A5C] flex items-center gap-1.5">
                     <Crown className="w-4 h-4" />
                     <span>宗门圣女</span>
                   </h2>
-                  <span className="text-[11px] text-[#645C50]">限 1 席 · 内门女修</span>
+                  <span className="text-[11px] text-[#645C50]">限 1 席 · 战力第 1 自动继任</span>
                 </div>
                 <p className="text-xs text-[#595146]">{TITLE_META.saint_daughter.bonusText}</p>
 
@@ -894,37 +938,53 @@ export function DiscipleRosterView({
                         {getRealmDisplay(saintDaughter.realm, saintDaughter.stage)} · 战力{' '}
                         {saintDaughter.power}
                       </div>
+                      <div className="text-[11px] font-mono text-[#7A7163] tabular-nums">
+                        裸战力 {getBasePower(saintDaughter)}（不含尊位倍率）
+                      </div>
                       <button
                         type="button"
-                        onClick={() => onAppointTitle(saintDaughter.id, null)}
-                        className="text-[11px] text-[#8C3B35] hover:underline pt-1"
+                        onClick={() => {
+                          onSelectDisciple(saintDaughter.id);
+                          setViewMode('roster');
+                        }}
+                        className="text-[11px] text-[#267262] font-medium hover:underline pt-0.5"
                       >
-                        卸任圣女
+                        查看与配装
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <p className="text-xs text-[#7A7163] py-4">当前圣女席位空缺，请从内门女弟子中册封。</p>
+                  <p className="text-xs text-[#7A7163] py-4">
+                    当前暂无内门女弟子；一旦晋升或招入内门女修，战力最高者将自动继任圣女。
+                  </p>
                 )}
               </div>
 
               <div className="pt-3 border-t border-[#221F1A]/10 space-y-1.5">
-                <div className="text-xs text-[#595146]">改封 / 册封内门女弟子：</div>
-                {eligibleSaintDaughters.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {eligibleSaintDaughters.map((d) => (
+                <div className="text-xs text-[#595146]">圣女战力替补顺位（超越现任即自动替换）：</div>
+                {saintDaughterChallengers.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {saintDaughterChallengers.map((d, idx) => (
                       <button
                         key={d.id}
                         type="button"
-                        onClick={() => onAppointTitle(d.id, 'saint_daughter')}
-                        className="px-2.5 py-1 rounded bg-[#EAE3D2] hover:bg-[#9E2A5C] hover:text-white text-xs text-[#1E1B16] transition-colors"
+                        onClick={() => {
+                          onSelectDisciple(d.id);
+                          setViewMode('roster');
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#EAE3D2]/80 hover:bg-[#DFD6C0] flex items-center justify-between text-xs text-[#1E1B16] transition-colors tabular-nums"
                       >
-                        册封 {d.name}
+                        <span className="truncate">
+                          顺位 {idx + 1} · <strong>{d.name}</strong> ({getRealmDisplay(d.realm, d.stage)})
+                        </span>
+                        <span className="font-mono text-[#9E2A5C] shrink-0 ml-2">
+                          裸战力 {getBasePower(d)}
+                        </span>
                       </button>
                     ))}
                   </div>
                 ) : (
-                  <p className="text-[11px] text-[#7A7163]">暂无其他候选内门女弟子。</p>
+                  <p className="text-[11px] text-[#7A7163]">暂无其他内门女弟子候补。</p>
                 )}
               </div>
             </div>
@@ -932,12 +992,12 @@ export function DiscipleRosterView({
             {/* 护法长老团 */}
             <div className="paper-surface rounded-2xl border border-[#9A6B16]/40 p-5 flex flex-col justify-between gap-4">
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h2 className="font-serif text-xl font-bold text-[#9A6B16] flex items-center gap-1.5">
                     <Shield className="w-4 h-4" />
                     <span>护法长老（{elders.length}/{elderCap}）</span>
                   </h2>
-                  <span className="text-[11px] text-[#645C50]">须内门且 ≥ 筑基</span>
+                  <span className="text-[11px] text-[#645C50]">内门 ≥ 筑基 · 战力自动替补</span>
                 </div>
                 <p className="text-xs text-[#595146]">{TITLE_META.elder.bonusText}</p>
 
@@ -948,49 +1008,58 @@ export function DiscipleRosterView({
                         key={e.id}
                         className="p-2.5 rounded-lg bg-white/85 border border-[#9A6B16]/25 flex items-center justify-between gap-2 text-xs"
                       >
-                        <div>
+                        <div className="min-w-0">
                           <span className="font-serif font-bold text-[#1E1B16]">{e.name}</span>
                           <span className="text-[#645C50] ml-1.5 tabular-nums">
-                            {getRealmDisplay(e.realm, e.stage)} · 战力 {e.power}
+                            {getRealmDisplay(e.realm, e.stage)} · 战力 {e.power}（裸 {getBasePower(e)}）
                           </span>
                         </div>
                         <button
                           type="button"
-                          onClick={() => onAppointTitle(e.id, null)}
-                          className="text-[#8C3B35] hover:underline shrink-0"
+                          onClick={() => {
+                            onSelectDisciple(e.id);
+                            setViewMode('roster');
+                          }}
+                          className="text-[#267262] font-medium hover:underline shrink-0"
                         >
-                          卸任
+                          配装
                         </button>
                       </div>
                     ))}
                   </div>
                 ) : (
                   <p className="text-xs text-[#7A7163] py-4">
-                    尚无护法长老。任命筑基期以上内门弟子为长老可为全宗带来修炼与破境光环！
+                    尚无护法长老。除圣子圣女外，其余达到筑基期的内门弟子将按战力自动入选长老团！
                   </p>
                 )}
               </div>
 
               <div className="pt-3 border-t border-[#221F1A]/10 space-y-1.5">
-                <div className="text-xs text-[#595146]">可晋升为护法长老的内门筑基修士：</div>
-                {eligibleElders.length > 0 && elders.length < elderCap ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {eligibleElders.map((d) => (
+                <div className="text-xs text-[#595146]">长老席位战力替补候补：</div>
+                {elderChallengers.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {elderChallengers.map((d, idx) => (
                       <button
                         key={d.id}
                         type="button"
-                        onClick={() => onAppointTitle(d.id, 'elder')}
-                        className="px-2.5 py-1 rounded bg-[#EAE3D2] hover:bg-[#9A6B16] hover:text-white text-xs text-[#1E1B16] transition-colors"
+                        onClick={() => {
+                          onSelectDisciple(d.id);
+                          setViewMode('roster');
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#EAE3D2]/80 hover:bg-[#DFD6C0] flex items-center justify-between text-xs text-[#1E1B16] transition-colors tabular-nums"
                       >
-                        封长老 · {d.name}
+                        <span className="truncate">
+                          候补 {idx + 1} · <strong>{d.name}</strong> ({getRealmDisplay(d.realm, d.stage)})
+                        </span>
+                        <span className="font-mono text-[#9A6B16] shrink-0 ml-2">
+                          裸战力 {getBasePower(d)}
+                        </span>
                       </button>
                     ))}
                   </div>
                 ) : (
                   <p className="text-[11px] text-[#7A7163]">
-                    {elders.length >= elderCap
-                      ? '长老席位已满，升级宗门大殿可增设席位。'
-                      : '暂无达筑基期且未任长老的内门弟子。'}
+                    暂无多余筑基期以上内门候补（升级宗门大殿可扩充长老上限至 4 席）。
                   </p>
                 )}
               </div>

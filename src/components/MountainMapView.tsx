@@ -29,6 +29,7 @@ import {
   getDiscipleCap,
   getElderCap,
   getRealmDisplay,
+  getTierCaps,
   getUpgradeCost,
 } from '../cultivation/engine';
 import { BuildingId, MapYieldPopup, SectGameState } from '../cultivation/types';
@@ -87,6 +88,11 @@ export function MountainMapView({
   const assignedHere = state.disciples.filter((d) => d.assignedBuilding === selectedBuilding);
   const availableToAssign = state.disciples.filter((d) => d.assignedBuilding !== selectedBuilding);
   const discipleCap = getDiscipleCap(state);
+  const tierCaps = getTierCaps(state);
+  const innerCount = state.disciples.filter((d) => d.tier === 'inner').length;
+  const outerCount = state.disciples.filter((d) => d.tier === 'outer').length;
+  const servantCount = state.disciples.filter((d) => d.tier === 'servant').length;
+  const elderCount = state.disciples.filter((d) => d.title === 'elder').length;
 
   const rates = calculateSeasonalRates(state);
   const totalPower = computeSectTotalPower(state);
@@ -418,12 +424,17 @@ export function MountainMapView({
                 {selectedBuilding === 'gate' ? (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="font-serif text-base font-bold text-[#1E1B16] flex items-center gap-1.5">
-                        <UserPlus className="w-4 h-4 text-[#267262]" />
-                        <span>
-                          拜山散修（当前门人 {state.disciples.length}/{discipleCap}）
-                        </span>
-                      </h3>
+                      <div>
+                        <h3 className="font-serif text-base font-bold text-[#1E1B16] flex items-center gap-1.5">
+                          <UserPlus className="w-4 h-4 text-[#267262]" />
+                          <span>
+                            拜山散修（总编制 {state.disciples.length}/{discipleCap}）
+                          </span>
+                        </h3>
+                        <p className="text-[11px] font-mono text-[#645C50] mt-0.5 tabular-nums">
+                          4:3:3 编制：杂役 {servantCount}/{tierCaps.servant} · 外门 {outerCount}/{tierCaps.outer} · 内门 {innerCount}/{tierCaps.inner}
+                        </p>
+                      </div>
                       <div className="flex items-center gap-3">
                         {state.candidates.length > 0 && (
                           <button
@@ -685,10 +696,22 @@ export function MountainMapView({
                 <dt className="text-[#595146]">全宗护山总战力</dt>
                 <dd className="font-mono font-semibold text-[#1E1B16]">{totalPower}</dd>
               </div>
-              <div className="flex items-center justify-between py-2">
-                <dt className="text-[#595146]">门人编制 / 长老席位</dt>
+              <div className="flex items-center justify-between py-2 border-b border-[#221F1A]/8">
+                <dt className="text-[#595146]">门人总编制（8 + 大殿×20）</dt>
                 <dd className="font-mono font-semibold text-[#1E1B16]">
-                  {state.disciples.length}/{discipleCap} 人 · 长老上限 {getElderCap(state)} 位
+                  {state.disciples.length}/{discipleCap} 人
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2 border-b border-[#221F1A]/8">
+                <dt className="text-[#595146]">杂役 / 外门 / 内门（4:3:3）</dt>
+                <dd className="font-mono font-semibold text-[#267262]">
+                  {servantCount}/{tierCaps.servant} · {outerCount}/{tierCaps.outer} · {innerCount}/{tierCaps.inner}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-[#595146]">护法长老（战力自动替补）</dt>
+                <dd className="font-mono font-semibold text-[#9A6B16]">
+                  {elderCount}/{getElderCap(state)} 位 · 圣子圣女各 1 位
                 </dd>
               </div>
             </dl>

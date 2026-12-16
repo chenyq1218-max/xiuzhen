@@ -65,19 +65,19 @@ export const TITLE_META: Record<
 > = {
   saint_son: {
     label: '宗门圣子',
-    requirementText: '限 1 位 · 须为内门男弟子',
+    requirementText: '限 1 位 · 内门男修战力第 1 自动继任',
     bonusText: '战力 +25% · 修炼 +35% · 破境 +10% · 季产声望 +18',
     colorHex: '#B5332A',
   },
   saint_daughter: {
     label: '宗门圣女',
-    requirementText: '限 1 位 · 须为内门女弟子',
+    requirementText: '限 1 位 · 内门女修战力第 1 自动继任',
     bonusText: '战力 +25% · 修炼 +35% · 破境 +10% · 季产声望 +18',
     colorHex: '#9E2A5C',
   },
   elder: {
     label: '护法长老',
-    requirementText: '须为内门弟子且境界 ≥ 筑基期',
+    requirementText: '须为内门筑基期以上 · 按战力自动替补',
     bonusText: '自身战力 +20% · 全宗修炼 +8% · 全宗破境 +5%',
     colorHex: '#9A6B16',
   },

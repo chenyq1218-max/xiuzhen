@@ -1,0 +1,6 @@
+{
+  "name": "炙恋地狱岛 · 恋综策略模拟",
+  "description": "以《单身即地狱》为灵感的3天限时恋爱综艺策略经营游戏，与其他NPC嘉宾竞争、争夺天堂岛资格并完成最终双向配对。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

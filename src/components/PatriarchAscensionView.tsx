@@ -3,6 +3,7 @@ import {
   Award,
   Crown,
   HeartPulse,
+  Mountain,
   ScrollText,
   ShieldAlert,
   Sparkles,
@@ -12,6 +13,7 @@ import {
   LUCK_PENALTY_BETRAYAL,
   LUCK_PENALTY_DEATH,
   PATRIARCH_REALM_CONFIG,
+  PEAK_CONFIGS,
   REALM_DATA,
   SEASONS,
   SECT_RANKS,
@@ -22,6 +24,8 @@ import {
   computeSectLuck,
   getEffectiveMaxAge,
   getPatriarchBreakthroughChance,
+  getPeakRelationMeta,
+  getPeakRelations,
   getRealmDisplay,
 } from '../cultivation/engine';
 import { createPatriarchPortrait } from '../cultivation/portrait';
@@ -31,6 +35,8 @@ import { DisciplePortrait } from './DisciplePortrait';
 interface PatriarchAscensionViewProps {
   state: SectGameState;
   onAttemptBreakthrough: () => void;
+  onOfferPillToPatriarch: (pillType: 'tribulation' | 'enlightenment') => void;
+  onGoToMortalMirror: () => void;
   onInspectDisciple: (discipleId: string) => void;
   onGoToMap: () => void;
 }
@@ -40,6 +46,8 @@ const REALM_STEPS: RealmIndex[] = [0, 1, 2, 3, 4, 5];
 export function PatriarchAscensionView({
   state,
   onAttemptBreakthrough,
+  onOfferPillToPatriarch,
+  onGoToMortalMirror,
   onInspectDisciple,
   onGoToMap,
 }: PatriarchAscensionViewProps) {
@@ -150,7 +158,7 @@ export function PatriarchAscensionView({
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-[#E3DEC9] flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-[#E6C782]" />
-                    <span>宗主反哺修为（唯靠门下弟子升级反哺获取，不可自修或服丹）</span>
+                    <span>宗主修为（主要靠弟子升级反哺，亦可共入尘缘镜悟道或吞服六/七阶仙丹精进）</span>
                   </span>
                   <span className="font-mono font-semibold text-[#F4D99B] tabular-nums">
                     {p.ascended ? '圆满飞升' : `${p.exp} / ${p.maxExp} (${expPct}%)`}
@@ -164,14 +172,38 @@ export function PatriarchAscensionView({
                     style={{ width: `${expPct}%` }}
                   />
                 </div>
-                <div className="text-[11px] text-[#B9C2BC] flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] text-[#B9C2BC] flex flex-wrap items-center justify-between gap-2 pt-1">
                   <span>
                     反哺细则：弟子每晋升一个小境界反哺 +28~116 修为；每成功突破一个大境界反哺 +165~465 修为。
                   </span>
-                  {!p.ascended && !canBreakthrough && (
-                    <span className="font-mono text-[#E6C782] tabular-nums">
-                      距本次破境尚缺 {Math.max(0, p.maxExp - p.exp)} 点修为
-                    </span>
+                  {!p.ascended && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(state.resources.tribulationPills ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onOfferPillToPatriarch('tribulation')}
+                          className="px-2.5 py-1 rounded-md bg-[#B58225] hover:bg-[#996B1B] text-white text-[11px] font-semibold transition-colors whitespace-nowrap"
+                        >
+                          吞服渡劫仙丹 ({state.resources.tribulationPills})
+                        </button>
+                      )}
+                      {(state.resources.enlightenmentPills ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onOfferPillToPatriarch('enlightenment')}
+                          className="px-2.5 py-1 rounded-md bg-[#B5332A] hover:bg-[#992921] text-white text-[11px] font-semibold transition-colors whitespace-nowrap"
+                        >
+                          吞服悟道圣丹 ({state.resources.enlightenmentPills})
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={onGoToMortalMirror}
+                        className="px-2.5 py-1 rounded-md bg-white/12 hover:bg-white/20 text-[#E8CA83] border border-[#E6C782]/35 text-[11px] font-semibold transition-colors whitespace-nowrap"
+                      >
+                        携徒入尘缘镜悟道
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -232,30 +264,49 @@ export function PatriarchAscensionView({
             </div>
 
             {/* Visual Formula Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
-              <div className="p-3.5 rounded-xl bg-white/80 border border-[#221F1A]/12">
-                <div className="text-[11px] text-[#645C50]">平均弟子忠诚度</div>
-                <div className="font-mono text-xl font-bold text-[#267262] mt-0.5">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 tabular-nums">
+              <div className="p-3 rounded-xl bg-white/80 border border-[#221F1A]/12">
+                <div className="text-[11px] text-[#645C50]">平均忠诚度</div>
+                <div className="font-mono text-lg font-bold text-[#267262] mt-0.5">
                   {luck.avgLoyalty}
                 </div>
               </div>
-              <div className="p-3.5 rounded-xl bg-white/80 border border-[#221F1A]/12">
-                <div className="text-[11px] text-[#645C50]">在籍弟子数量</div>
-                <div className="font-mono text-xl font-bold text-[#1E1B16] mt-0.5">
+              <div className="p-3 rounded-xl bg-white/80 border border-[#221F1A]/12">
+                <div className="text-[11px] text-[#645C50]">在籍弟子数</div>
+                <div className="font-mono text-lg font-bold text-[#1E1B16] mt-0.5">
                   × {luck.discipleCount} 人
                 </div>
               </div>
-              <div className="p-3.5 rounded-xl bg-white/80 border border-[#221F1A]/12">
+              <div className="p-3 rounded-xl bg-white/80 border border-[#221F1A]/12">
                 <div className="text-[11px] text-[#645C50]">门派等级系数</div>
-                <div className="font-mono text-xl font-bold text-[#9A6B16] mt-0.5">
+                <div className="font-mono text-lg font-bold text-[#9A6B16] mt-0.5">
                   × {luck.rankCoeff.toFixed(1)}
                 </div>
-                <div className="text-[10px] text-[#7A7163]">{SECT_RANKS[state.rankIndex].name}</div>
+                <div className="text-[10px] text-[#7A7163] truncate">
+                  {SECT_RANKS[state.rankIndex].name}
+                </div>
               </div>
-              <div className="p-3.5 rounded-xl bg-white/80 border border-[#221F1A]/12">
+              <div className="p-3 rounded-xl bg-white/80 border border-[#221F1A]/12">
+                <div className="text-[11px] text-[#645C50]">诸峰气运系数</div>
+                <div
+                  className={`font-mono text-lg font-bold mt-0.5 ${
+                    luck.peakHarmonyCoeff > 1
+                      ? 'text-[#1F6556]'
+                      : luck.peakHarmonyCoeff < 1
+                        ? 'text-[#B5332A]'
+                        : 'text-[#9A6B16]'
+                  }`}
+                >
+                  × {luck.peakHarmonyCoeff.toFixed(2)}
+                </div>
+                <div className="text-[10px] text-[#7A7163] truncate">
+                  {luck.peakLuckDelta >= 0 ? `+${luck.peakLuckDelta}` : luck.peakLuckDelta} 气运
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-white/80 border border-[#221F1A]/12 col-span-2 sm:col-span-1">
                 <div className="text-[11px] text-[#645C50]">亡故 / 叛逃损耗</div>
                 <div
-                  className={`font-mono text-xl font-bold mt-0.5 ${
+                  className={`font-mono text-lg font-bold mt-0.5 ${
                     luck.penalty > 0 ? 'text-[#B5332A]' : 'text-[#267262]'
                   }`}
                 >
@@ -268,9 +319,96 @@ export function PatriarchAscensionView({
             </div>
 
             <div className="p-3.5 rounded-xl bg-[#EFE9DA] border border-[#221F1A]/10 text-xs sm:text-sm font-mono text-[#2B261F] tabular-nums">
-              门派气运 = {luck.avgLoyalty}（忠诚度）× {luck.discipleCount}（弟子数）×{' '}
-              {luck.rankCoeff.toFixed(1)}（等级系数） - {luck.penalty}（损耗） ={' '}
-              <strong className="text-[#9A6B16]">{luck.currentLuck}</strong>
+              门派气运 = {luck.avgLoyalty}（忠诚）× {luck.discipleCount}（人数）×{' '}
+              {luck.rankCoeff.toFixed(1)}（品阶）× {luck.peakHarmonyCoeff.toFixed(2)}（诸峰关系） -{' '}
+              {luck.penalty}（损耗） = <strong className="text-[#9A6B16]">{luck.currentLuck}</strong>
+            </div>
+
+            {/* Inter-Peak Qi Luck Resonance Summary */}
+            <div className="rounded-xl bg-white/80 border border-[#221F1A]/12 p-4 space-y-2.5 text-xs tabular-nums">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#221F1A]/8 pb-2">
+                <span className="font-serif text-sm font-bold text-[#1E1B16] flex items-center gap-1.5">
+                  <Mountain className="w-4 h-4 text-[#267262]" />
+                  <span>诸峰关系气运共振 · {luck.peakHarmonyLabel}</span>
+                </span>
+                <span
+                  className={`font-mono font-bold ${
+                    luck.peakHarmonyTone === 'jade'
+                      ? 'text-[#1F6556]'
+                      : luck.peakHarmonyTone === 'crimson'
+                        ? 'text-[#B5332A]'
+                        : luck.peakHarmonyTone === 'amber'
+                          ? 'text-[#C2591A]'
+                          : 'text-[#9A6B16]'
+                  }`}
+                >
+                  系数 ×{luck.peakHarmonyCoeff.toFixed(2)}（
+                  {luck.peakLuckDelta >= 0 ? `+${luck.peakLuckDelta}` : luck.peakLuckDelta} 点）
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#595146]">
+                <span>
+                  盟峰/相惜：<strong className="font-mono text-[#1F6556]">{luck.alliedPairCount}</strong> 组
+                </span>
+                <span>
+                  暗潮/死敌：<strong className="font-mono text-[#B5332A]">{luck.hostilePairCount}</strong> 组
+                </span>
+                <span>
+                  在任峰主：<strong className="font-mono text-[#9A6B16]">{luck.seatedPeakMasters}/4</strong> 位（+
+                  {Math.round(luck.peakMasterLuckPct * 100)}%）
+                </span>
+                {luck.patternBonusPct !== 0 && (
+                  <span>
+                    格局额外：
+                    <strong
+                      className={`font-mono ${
+                        luck.patternBonusPct > 0 ? 'text-[#1F6556]' : 'text-[#B5332A]'
+                      }`}
+                    >
+                      {luck.patternBonusPct > 0
+                        ? `+${Math.round(luck.patternBonusPct * 100)}%`
+                        : `${Math.round(luck.patternBonusPct * 100)}%`}
+                    </strong>
+                  </span>
+                )}
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-x-4 gap-y-1 pt-1">
+                {getPeakRelations(state).map((rel) => {
+                  const rMeta = getPeakRelationMeta(rel.affinity);
+                  return (
+                    <div
+                      key={rel.key}
+                      className="flex items-center justify-between gap-2 text-[11px] py-0.5 border-b border-[#221F1A]/6 last:border-b-0"
+                    >
+                      <span className="text-[#2B261F] truncate">
+                        {PEAK_CONFIGS[rel.peakA].shortName} × {PEAK_CONFIGS[rel.peakB].shortName} ·{' '}
+                        <span style={{ color: rMeta.colorHex }}>{rMeta.label}</span>
+                      </span>
+                      <span
+                        className="font-mono font-semibold shrink-0"
+                        style={{ color: rMeta.colorHex }}
+                      >
+                        {rMeta.luckLabel}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#645C50]">
+                <span>
+                  生死盟峰 +6% · 惺惺相惜 +3% · 暗潮涌动 -4% · 宿世死敌 -8%（四峰同心再 +10%，内斗分裂再 -8%）。
+                </span>
+                <button
+                  type="button"
+                  onClick={onGoToMap}
+                  className="text-[#1F6556] hover:text-[#B5332A] font-semibold underline underline-offset-2 whitespace-nowrap"
+                >
+                  前往诸峰调停解怨
+                </button>
+              </div>
             </div>
 
             {/* Breakthrough Probability Meter */}

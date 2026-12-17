@@ -6,14 +6,18 @@ import { ExpeditionView } from './components/ExpeditionView';
 import { MountainMapView } from './components/MountainMapView';
 import { PatriarchAscensionModal } from './components/PatriarchAscensionModal';
 import { PatriarchAscensionView } from './components/PatriarchAscensionView';
+import { PeakTournamentModal } from './components/PeakTournamentModal';
 import { SectEventModal } from './components/SectEventModal';
 import { SectFoundingScreen } from './components/SectFoundingScreen';
 import { SectTopBar } from './components/SectTopBar';
 import { REALM_DATA, SEASONS, SECT_RANKS, TIER_META } from './cultivation/data';
 import {
+  abandonMortalMirror,
   acknowledgePatriarchAscension,
   advanceSeason,
   arrangeMarriage,
+  ascendArtifactRarity,
+  assignDisciplePeak,
   assignDiscipleRole,
   attemptBreakthrough,
   attemptPatriarchBreakthrough,
@@ -24,38 +28,57 @@ import {
   batchFeedQiPillsNonInner,
   batchRecruitAllCandidates,
   batchSetTier,
+  batchSmeltLowArtifacts,
   brewPill,
   calculateSeasonalRates,
+  chooseMortalMirrorOption,
+  claimIdleExpeditionLoot,
+  closeAnnualPeakTournamentNotice,
   closeAnnualTrial,
   computeSectLuck,
   computeSectTotalPower,
+  configureIdleExpedition,
   createInitialSectState,
+  enterMortalMirror,
   equipArtifact,
   expelDisciple,
   feedDisciplePill,
   forgeArtifact,
+  getDailyLuckMeta,
   getDiscipleCap,
   loadSectState,
+  mediatePeakRelation,
+  offerPillToPatriarch,
   prayForChild,
   recruitCandidate,
+  reforgeArtifactSkill,
   refreshCandidatesNow,
   rejectCandidate,
   resolveSectEvent,
-  runExpedition,
+  runAnnualPeakTournament,
+  settleIdleExpeditionWave,
   smeltArtifact,
+  temperArtifact,
   testAllCandidatesRoot,
   testCandidateRoot,
   unequipArtifact,
   upgradeBuilding,
+  upgradeSpiritFlame,
 } from './cultivation/engine';
 import { sectAudio } from './cultivation/audio';
 import {
   ArtifactCategory,
   BuildingId,
   DiscipleTier,
+  ForgeTierId,
   GameSpeed,
   MapYieldPopup,
+  MortalMirrorRecord,
+  MortalRealmId,
   NavTab,
+  PeakId,
+  PeakTournamentRecord,
+  PillType,
   SecretRealmConfig,
   SectDoctrineId,
   SectGameState,
@@ -65,6 +88,9 @@ export default function App() {
   const [savedSnapshot, setSavedSnapshot] = useState<SectGameState | null>(() => loadSectState());
   const [state, setState] = useState<SectGameState | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('map');
+  const [expeditionSubTab, setExpeditionSubTab] = useState<'expedition' | 'mirror'>('expedition');
+  const [mirrorPreselectDiscipleId, setMirrorPreselectDiscipleId] = useState<string | null>(null);
+  const [latestMirrorRecord, setLatestMirrorRecord] = useState<MortalMirrorRecord | null>(null);
   const [selectedBuilding, setSelectedBuilding] = useState<BuildingId>('hall');
   const [selectedDiscipleId, setSelectedDiscipleId] = useState<string | null>(null);
   const [speed, setSpeed] = useState<GameSpeed>(0);
@@ -73,6 +99,9 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [ascensionModalOpen, setAscensionModalOpen] = useState<boolean>(false);
   const [trialModalOpen, setTrialModalOpen] = useState<boolean>(false);
+  const [peakTournamentModalOpen, setPeakTournamentModalOpen] = useState<boolean>(false);
+  const [latestPeakTournamentRecord, setLatestPeakTournamentRecord] =
+    useState<PeakTournamentRecord | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -86,10 +115,22 @@ export default function App() {
 
   const handleStepSeason = useCallback(() => {
     setState((prev) => {
-      if (!prev || prev.activeEvent || prev.annualTrialPending) return prev;
+      if (
+        !prev ||
+        prev.activeEvent ||
+        prev.annualTrialPending ||
+        prev.annualPeakTournamentPending ||
+        prev.activeMortalSession
+      ) {
+        return prev;
+      }
       const { nextState, popups: newPopups } = advanceSeason(prev);
       setPopups(newPopups);
-      if (nextState.activeEvent || nextState.annualTrialPending) {
+      if (
+        nextState.activeEvent ||
+        nextState.annualTrialPending ||
+        nextState.annualPeakTournamentPending
+      ) {
         sectAudio.playTempleBell();
         setSpeed(0);
       }
@@ -108,9 +149,12 @@ export default function App() {
       !state ||
       speed === 0 ||
       state.activeEvent ||
+      state.activeMortalSession ||
       ascensionModalOpen ||
       trialModalOpen ||
+      peakTournamentModalOpen ||
       state.annualTrialPending ||
+      state.annualPeakTournamentPending ||
       (state.patriarch.ascended && !state.patriarch.ascensionAcknowledged)
     ) {
       return;
@@ -120,7 +164,7 @@ export default function App() {
       handleStepSeason();
     }, ms);
     return () => window.clearInterval(interval);
-  }, [state, speed, ascensionModalOpen, trialModalOpen, handleStepSeason]);
+  }, [state, speed, ascensionModalOpen, trialModalOpen, peakTournamentModalOpen, handleStepSeason]);
 
   const handleFoundSect = (sectName: string, patriarchName: string, doctrine: SectDoctrineId) => {
     sectAudio.playBreakthrough();
@@ -146,6 +190,8 @@ export default function App() {
     setSpeed(0);
     setAscensionModalOpen(false);
     setTrialModalOpen(false);
+    setPeakTournamentModalOpen(false);
+    setLatestPeakTournamentRecord(null);
     setSavedSnapshot(loadSectState());
     setState(null);
   };
@@ -179,6 +225,60 @@ export default function App() {
     }
     sectAudio.playWoodTap();
     setState(nextState);
+  };
+
+  const handleAssignDisciplePeak = (discipleId: string, peakId: PeakId) => {
+    if (!state) return;
+    const { nextState, message, error } = assignDisciplePeak(state, discipleId, peakId);
+    if (error) {
+      sectAudio.playTempleBell();
+      showToast(error);
+      return;
+    }
+    sectAudio.playJadeChime();
+    setState(nextState);
+    if (message) showToast(message);
+  };
+
+  const handleMediatePeakRelation = (
+    peakA: PeakId,
+    peakB: PeakId,
+    mode: 'banquet' | 'sparring'
+  ) => {
+    if (!state) return;
+    const { nextState, message, error } = mediatePeakRelation(state, peakA, peakB, mode);
+    if (error) {
+      sectAudio.playTempleBell();
+      showToast(error);
+      return;
+    }
+    sectAudio.playJadeChime();
+    setState(nextState);
+    if (message) showToast(message);
+  };
+
+  const handleRunPeakTournament = () => {
+    if (!state) return;
+    const { nextState, record, error } = runAnnualPeakTournament(state);
+    if (error || !record) {
+      sectAudio.playTempleBell();
+      showToast(error ?? '大比暂无法启幕。');
+      return;
+    }
+    sectAudio.playBreakthrough();
+    setState(nextState);
+    setLatestPeakTournamentRecord(record);
+    setPeakTournamentModalOpen(true);
+    showToast(`太初 ${record.year} 年长老峰主大比落幕，四峰新任峰主金榜已定！`);
+  };
+
+  const handleClosePeakTournament = () => {
+    sectAudio.playWoodTap();
+    setPeakTournamentModalOpen(false);
+    setLatestPeakTournamentRecord(null);
+    if (state?.annualPeakTournamentPending) {
+      setState(closeAnnualPeakTournamentNotice(state));
+    }
   };
 
   const handleTestCandidate = (candidateId: string) => {
@@ -270,9 +370,9 @@ export default function App() {
     showToast('招徒榜已张贴，新一批求道少年已抵山门，请主持测灵选拔！');
   };
 
-  const handleBrewPill = (pillType: 'qi' | 'foundation' | 'longevity') => {
+  const handleBrewPill = (pillType: PillType, batchCount = 1) => {
     if (!state) return;
-    const { nextState, error, message } = brewPill(state, pillType);
+    const { nextState, error, message } = brewPill(state, pillType, batchCount);
     if (error) {
       sectAudio.playTempleBell();
       showToast(error);
@@ -283,10 +383,20 @@ export default function App() {
     if (message) showToast(message);
   };
 
-  const handleForgeArtifact = (
-    tierId: 'standard' | 'refined' | 'immortal',
-    category?: ArtifactCategory
-  ) => {
+  const handleOfferPillToPatriarch = (pillType: 'tribulation' | 'enlightenment') => {
+    if (!state) return;
+    const { nextState, error, message } = offerPillToPatriarch(state, pillType);
+    if (error) {
+      sectAudio.playTempleBell();
+      showToast(error);
+      return;
+    }
+    sectAudio.playBreakthrough();
+    setState(nextState);
+    if (message) showToast(message);
+  };
+
+  const handleForgeArtifact = (tierId: ForgeTierId, category?: ArtifactCategory) => {
     if (!state) return;
     const { nextState, artifact, error } = forgeArtifact(state, tierId, category);
     if (error) {
@@ -294,7 +404,10 @@ export default function App() {
       showToast(error);
       return;
     }
-    if (artifact && (artifact.rarity === '天阶' || artifact.rarity === '地阶')) {
+    if (
+      artifact &&
+      (artifact.rarity === '天阶' || artifact.rarity === '地阶' || artifact.quality === '神品')
+    ) {
       sectAudio.playBreakthrough();
     } else {
       sectAudio.playJadeChime();
@@ -302,7 +415,7 @@ export default function App() {
     setState(nextState);
     if (artifact) {
       showToast(
-        `锻造成功！喜得【${artifact.rarity} · ${artifact.name}】（战力 +${artifact.powerBonus}${
+        `锻造成功！喜得【${artifact.rarity}·${artifact.quality ?? '凡品'}·${artifact.name}】（战力 +${artifact.powerBonus}${
           artifact.skill ? ` · 附技 ${artifact.skill.name}` : ''
         }）！`
       );
@@ -317,6 +430,87 @@ export default function App() {
       return;
     }
     sectAudio.playWoodTap();
+    setState(nextState);
+    if (message) showToast(message);
+  };
+
+  const handleBatchSmeltArtifacts = (maxRarity: '黄阶' | '玄阶') => {
+    if (!state) return;
+    const { nextState, message, error } = batchSmeltLowArtifacts(state, maxRarity);
+    if (error) {
+      sectAudio.playTempleBell();
+      showToast(error);
+      return;
+    }
+    sectAudio.playWoodTap();
+    setState(nextState);
+    if (message) showToast(message);
+  };
+
+  const handleTemperArtifact = (artifactId: string, ownerDiscipleId?: string) => {
+    if (!state) return;
+    const { nextState, success, message, error } = temperArtifact(
+      state,
+      artifactId,
+      ownerDiscipleId
+    );
+    if (error) {
+      sectAudio.playTempleBell();
+      showToast(error);
+      return;
+    }
+    if (success) {
+      sectAudio.playBreakthrough();
+    } else {
+      sectAudio.playTempleBell();
+    }
+    setState(nextState);
+    if (message) showToast(message);
+  };
+
+  const handleAscendArtifact = (artifactId: string, ownerDiscipleId?: string) => {
+    if (!state) return;
+    const { nextState, message, error } = ascendArtifactRarity(
+      state,
+      artifactId,
+      ownerDiscipleId
+    );
+    if (error) {
+      sectAudio.playTempleBell();
+      showToast(error);
+      return;
+    }
+    sectAudio.playBreakthrough();
+    setState(nextState);
+    if (message) showToast(message);
+  };
+
+  const handleReforgeArtifactSkill = (artifactId: string, ownerDiscipleId?: string) => {
+    if (!state) return;
+    const { nextState, message, error } = reforgeArtifactSkill(
+      state,
+      artifactId,
+      ownerDiscipleId
+    );
+    if (error) {
+      sectAudio.playTempleBell();
+      showToast(error);
+      return;
+    }
+    sectAudio.playJadeChime();
+    setState(nextState);
+    if (message) showToast(message);
+  };
+
+  const handleUpgradeSpiritFlame = () => {
+    if (!state) return;
+    const { nextState, message, error } = upgradeSpiritFlame(state);
+    if (error) {
+      sectAudio.playTempleBell();
+      showToast(error);
+      return;
+    }
+    sectAudio.playBreakthrough();
     setState(nextState);
     if (message) showToast(message);
   };
@@ -390,7 +584,7 @@ export default function App() {
     showToast(message);
   };
 
-  const handleFeedPill = (discipleId: string, pillType: 'qi' | 'longevity') => {
+  const handleFeedPill = (discipleId: string, pillType: PillType) => {
     if (!state) return;
     const { nextState, error, message } = feedDisciplePill(state, discipleId, pillType);
     if (error) {
@@ -398,14 +592,25 @@ export default function App() {
       showToast(error);
       return;
     }
-    sectAudio.playJadeChime();
+    if (pillType === 'marrowWash' || pillType === 'enlightenment') {
+      sectAudio.playBreakthrough();
+    } else {
+      sectAudio.playJadeChime();
+    }
     setState(nextState);
     if (message) showToast(message);
   };
 
-  const handleBreakthrough = (discipleId: string, usePill: boolean) => {
+  const handleBreakthrough = (
+    discipleId: string,
+    pillMode: 'none' | 'foundation' | 'tribulation'
+  ) => {
     if (!state) return;
-    const { nextState, success, message, error } = attemptBreakthrough(state, discipleId, usePill);
+    const { nextState, success, message, error } = attemptBreakthrough(
+      state,
+      discipleId,
+      pillMode
+    );
     if (error) {
       sectAudio.playTempleBell();
       showToast(error);
@@ -457,32 +662,99 @@ export default function App() {
     setState(nextState);
   };
 
-  const handleResolveEvent = (choiceId: string) => {
+  const handleResolveEvent = (choiceId: string, selectedDiscipleId?: string) => {
     if (!state) return;
-    const { nextState, outcomeMessage } = resolveSectEvent(state, choiceId);
+    const { nextState, outcomeMessage } = resolveSectEvent(state, choiceId, selectedDiscipleId);
     sectAudio.playJadeChime();
     setState(nextState);
     showToast(outcomeMessage);
   };
 
-  const handleDispatchExpedition = (realmId: SecretRealmConfig['id'], squadIds: string[]) => {
+  const handleConfigureIdleExpedition = useCallback(
+    (patch: {
+      realmId?: SecretRealmConfig['id'];
+      squadIds?: string[];
+      running?: boolean;
+    }) => {
+      sectAudio.playWoodTap();
+      setState((prev) => (prev ? configureIdleExpedition(prev, patch) : prev));
+    },
+    []
+  );
+
+  const handleCompleteIdleWave = useCallback((isEliteBoss: boolean) => {
+    setState((prev) => {
+      if (!prev) return prev;
+      const { nextState, waveSummary } = settleIdleExpeditionWave(prev, isEliteBoss);
+      if (waveSummary?.artifactName) {
+        sectAudio.playBreakthrough();
+      }
+      return nextState;
+    });
+  }, []);
+
+  const handleClaimIdleLoot = () => {
     if (!state) return;
-    const { nextState, report, error } = runExpedition(state, realmId, squadIds);
+    const { nextState, message, claimedAny } = claimIdleExpeditionLoot(state);
+    if (claimedAny) {
+      sectAudio.playJadeChime();
+    } else {
+      sectAudio.playWoodTap();
+    }
+    setState(nextState);
+    showToast(message);
+  };
+
+  const handleEnterMortalMirror = (discipleId: string, realmId: MortalRealmId) => {
+    if (!state) return;
+    const { nextState, error } = enterMortalMirror(state, discipleId, realmId);
     if (error) {
       sectAudio.playTempleBell();
       showToast(error);
       return;
     }
-    if (nextState.activeEvent) {
+    sectAudio.playJadeChime();
+    setSpeed(0);
+    setLatestMirrorRecord(null);
+    setState(nextState);
+  };
+
+  const handleChooseMortalMirror = (choiceId: string) => {
+    if (!state) return;
+    const { nextState, completedRecord, error } = chooseMortalMirrorOption(state, choiceId);
+    if (error) {
       sectAudio.playTempleBell();
-      setSpeed(0);
-    } else if (report?.victory) {
-      sectAudio.playBreakthrough();
-    } else {
-      sectAudio.playTempleBell();
+      showToast(error);
+      return;
     }
     setState(nextState);
-    if (report) showToast(report.narrative);
+    if (completedRecord) {
+      sectAudio.playBreakthrough();
+      setLatestMirrorRecord(completedRecord);
+      showToast(
+        `尘缘梦醒！宗主悟道 +${completedRecord.patriarchExpGain}，${completedRecord.discipleName} 修为 +${completedRecord.discipleExpGain}（忠心 ${
+          completedRecord.loyaltyDelta >= 0
+            ? `+${completedRecord.loyaltyDelta}`
+            : completedRecord.loyaltyDelta
+        }）！`
+      );
+    } else {
+      sectAudio.playJadeChime();
+    }
+  };
+
+  const handleAbandonMortalMirror = () => {
+    if (!state) return;
+    sectAudio.playWoodTap();
+    setState(abandonMortalMirror(state));
+    showToast('已催动法诀强行离开尘缘镜幻境。');
+  };
+
+  const handleOpenMirrorForDisciple = (discipleId?: string) => {
+    sectAudio.playWoodTap();
+    if (discipleId) setMirrorPreselectDiscipleId(discipleId);
+    setExpeditionSubTab('mirror');
+    setActiveTab('expedition');
   };
 
   const handlePatriarchBreakthrough = () => {
@@ -526,6 +798,8 @@ export default function App() {
   const rates = calculateSeasonalRates(state);
   const totalPower = computeSectTotalPower(state);
   const sectLuck = computeSectLuck(state);
+  const dailyLuck = state.dailyLuck ?? 55;
+  const dailyLuckMeta = getDailyLuckMeta(dailyLuck);
   const discipleCap = getDiscipleCap(state);
   const readyBreakthroughCount = state.disciples.filter(
     (d) => d.realm < 5 && d.stage === 3 && d.exp >= d.maxExp
@@ -611,6 +885,16 @@ export default function App() {
                 气运 {sectLuck.currentLuck}
               </span>
             </button>
+            <span aria-hidden="true" className="text-[#221F1A]/25">
+              ·
+            </span>
+            <span
+              className="font-mono font-semibold"
+              style={{ color: dailyLuckMeta.colorHex }}
+              title={dailyLuckMeta.desc}
+            >
+              今日幸运 {dailyLuck}（{dailyLuckMeta.label}）
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1 font-mono text-xs">
@@ -623,13 +907,22 @@ export default function App() {
               <span className="text-[#6B6254] ml-1">(+{rates.herbsPerSeason}/季)</span>
             </span>
             <span>
-              宝库法器 <strong className="text-[#9A6B16]">{state.artifacts.length}件</strong>
+              精金 <strong className="text-[#9A6B16]">{state.resources.artifactEssence ?? 0}</strong>
+            </span>
+            <span>
+              法器 <strong className="text-[#9A6B16]">{state.artifacts.length}件</strong>
             </span>
             <span>
               丹药{' '}
               <strong className="text-[#B5332A]">
-                {state.resources.qiPills}/{state.resources.foundationPills}/
-                {state.resources.longevityPills}
+                {state.resources.qiPills +
+                  state.resources.foundationPills +
+                  (state.resources.spiritCorePills ?? 0) +
+                  state.resources.longevityPills +
+                  (state.resources.marrowWashPills ?? 0) +
+                  (state.resources.tribulationPills ?? 0) +
+                  (state.resources.enlightenmentPills ?? 0)}
+                枚
               </strong>
             </span>
             <span>
@@ -670,6 +963,14 @@ export default function App() {
               setSpeed(0);
               setTrialModalOpen(true);
             }}
+            onOpenPeakTournamentModal={() => {
+              sectAudio.playWoodTap();
+              setSpeed(0);
+              setLatestPeakTournamentRecord(null);
+              setPeakTournamentModalOpen(true);
+            }}
+            onAssignDisciplePeak={handleAssignDisciplePeak}
+            onMediatePeakRelation={handleMediatePeakRelation}
             onBatchRecruitAll={handleBatchRecruitAll}
             onRefreshCandidates={handleRefreshCandidates}
             onQuickBrewPill={handleBrewPill}
@@ -701,6 +1002,7 @@ export default function App() {
                 setSelectedDiscipleId(id);
               }}
               onAssignRole={handleAssignDisciple}
+              onAssignPeak={handleAssignDisciplePeak}
               onFeedPill={handleFeedPill}
               onBreakthrough={handleBreakthrough}
               onExpel={handleExpel}
@@ -714,6 +1016,7 @@ export default function App() {
               onBatchExpel={handleBatchExpel}
               onArrangeMarriage={handleArrangeMarriage}
               onPrayForChild={handlePrayForChild}
+              onInviteMortalMirror={(dId) => handleOpenMirrorForDisciple(dId)}
             />
           </div>
         )}
@@ -728,8 +1031,15 @@ export default function App() {
             <AlchemyTreasuryView
               state={state}
               onBrewPill={handleBrewPill}
+              onFeedPill={handleFeedPill}
+              onOfferPillToPatriarch={handleOfferPillToPatriarch}
               onForgeArtifact={handleForgeArtifact}
               onSmeltArtifact={handleSmeltArtifact}
+              onBatchSmeltArtifacts={handleBatchSmeltArtifacts}
+              onTemperArtifact={handleTemperArtifact}
+              onAscendArtifact={handleAscendArtifact}
+              onReforgeArtifactSkill={handleReforgeArtifactSkill}
+              onUpgradeSpiritFlame={handleUpgradeSpiritFlame}
               onQuickEquipArtifact={handleEquipArtifact}
             />
           </div>
@@ -742,7 +1052,28 @@ export default function App() {
                 {toast}
               </div>
             )}
-            <ExpeditionView state={state} onDispatch={handleDispatchExpedition} />
+            <ExpeditionView
+              state={state}
+              subTab={expeditionSubTab}
+              onChangeSubTab={(tab) => {
+                sectAudio.playWoodTap();
+                setExpeditionSubTab(tab);
+              }}
+              preselectedMirrorDiscipleId={mirrorPreselectDiscipleId}
+              latestMirrorRecord={latestMirrorRecord}
+              onDismissLatestMirrorRecord={() => setLatestMirrorRecord(null)}
+              onConfigureIdle={handleConfigureIdleExpedition}
+              onCompleteIdleWave={handleCompleteIdleWave}
+              onClaimIdleLoot={handleClaimIdleLoot}
+              onEnterMortalMirror={handleEnterMortalMirror}
+              onChooseMortalMirror={handleChooseMortalMirror}
+              onAbandonMortalMirror={handleAbandonMortalMirror}
+              onInspectDisciple={(dId) => {
+                sectAudio.playWoodTap();
+                setSelectedDiscipleId(dId);
+                setActiveTab('disciples');
+              }}
+            />
           </div>
         )}
 
@@ -756,6 +1087,8 @@ export default function App() {
             <PatriarchAscensionView
               state={state}
               onAttemptBreakthrough={handlePatriarchBreakthrough}
+              onOfferPillToPatriarch={handleOfferPillToPatriarch}
+              onGoToMortalMirror={() => handleOpenMirrorForDisciple()}
               onInspectDisciple={(dId) => {
                 sectAudio.playWoodTap();
                 setSelectedDiscipleId(dId);
@@ -772,8 +1105,7 @@ export default function App() {
 
       <SectEventModal
         event={state.activeEvent}
-        resources={state.resources}
-        disciples={state.disciples}
+        state={state}
         onChoose={handleResolveEvent}
       />
 
@@ -802,6 +1134,27 @@ export default function App() {
         onAdmit={handleRecruit}
         onReject={handleRejectCandidate}
         onClose={handleCloseTrialModal}
+      />
+
+      <PeakTournamentModal
+        open={
+          !state.activeEvent &&
+          !(state.patriarch.ascended && !state.patriarch.ascensionAcknowledged) &&
+          !ascensionModalOpen &&
+          !trialModalOpen &&
+          !state.annualTrialPending &&
+          (peakTournamentModalOpen || Boolean(state.annualPeakTournamentPending))
+        }
+        state={state}
+        latestResult={latestPeakTournamentRecord}
+        onRunTournament={handleRunPeakTournament}
+        onClose={handleClosePeakTournament}
+        onInspectDisciple={(dId) => {
+          sectAudio.playWoodTap();
+          setPeakTournamentModalOpen(false);
+          setSelectedDiscipleId(dId);
+          setActiveTab('disciples');
+        }}
       />
     </div>
   );

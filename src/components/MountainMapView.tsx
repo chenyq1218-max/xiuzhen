@@ -4,6 +4,7 @@ import {
   Award,
   BookOpen,
   Check,
+  Crown,
   Flame,
   Hammer,
   RefreshCw,
@@ -38,9 +39,19 @@ import {
   getTierCaps,
   getUpgradeCost,
 } from '../cultivation/engine';
-import { BuildingId, DiscipleTier, MapYieldPopup, RealmIndex, SectGameState } from '../cultivation/types';
+import {
+  BuildingId,
+  DiscipleTier,
+  ForgeTierId,
+  MapYieldPopup,
+  PeakId,
+  PillType,
+  RealmIndex,
+  SectGameState,
+} from '../cultivation/types';
 import { ResilientImage } from './ResilientImage';
 import { DisciplePortrait } from './DisciplePortrait';
+import { SectPeaksView } from './SectPeaksView';
 
 interface MountainMapViewProps {
   state: SectGameState;
@@ -54,10 +65,13 @@ interface MountainMapViewProps {
   onTestCandidate: (candidateId: string) => void;
   onRejectCandidate: (candidateId: string) => void;
   onOpenTrialModal: () => void;
+  onOpenPeakTournamentModal: () => void;
+  onAssignDisciplePeak: (discipleId: string, peakId: PeakId) => void;
+  onMediatePeakRelation: (peakA: PeakId, peakB: PeakId, mode: 'banquet' | 'sparring') => void;
   onBatchRecruitAll: () => void;
   onRefreshCandidates: () => void;
-  onQuickBrewPill: (type: 'qi' | 'foundation' | 'longevity') => void;
-  onQuickForgeArtifact: (tierId: 'standard' | 'refined' | 'immortal') => void;
+  onQuickBrewPill: (type: PillType) => void;
+  onQuickForgeArtifact: (tierId: ForgeTierId) => void;
   onInspectDisciple: (discipleId: string) => void;
   onOpenAscensionModal: () => void;
 }
@@ -111,6 +125,9 @@ export function MountainMapView({
   onTestCandidate,
   onRejectCandidate,
   onOpenTrialModal,
+  onOpenPeakTournamentModal,
+  onAssignDisciplePeak,
+  onMediatePeakRelation,
   onBatchRecruitAll,
   onRefreshCandidates,
   onQuickBrewPill,
@@ -118,7 +135,7 @@ export function MountainMapView({
   onInspectDisciple,
   onOpenAscensionModal,
 }: MountainMapViewProps) {
-  const [subTab, setSubTab] = useState<'overview' | 'rank'>('overview');
+  const [subTab, setSubTab] = useState<'overview' | 'peaks' | 'rank'>('overview');
   const [recordTab, setRecordTab] = useState<'chronicle' | 'logs'>('chronicle');
   const sectLogs = state.sectLogs ?? state.chronicle;
   const activeRecords = recordTab === 'chronicle' ? state.chronicle : sectLogs;
@@ -171,6 +188,18 @@ export function MountainMapView({
           </button>
           <button
             type="button"
+            onClick={() => setSubTab('peaks')}
+            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+              subTab === 'peaks'
+                ? 'bg-[#F4EFE4] text-[#1E1B16] shadow-sm'
+                : 'text-[#C8CEC8] hover:text-white'
+            }`}
+          >
+            诸峰与峰主大比
+            {state.annualPeakTournamentPending ? '（大比待启）' : ''}
+          </button>
+          <button
+            type="button"
             onClick={() => setSubTab('rank')}
             className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
               subTab === 'rank'
@@ -182,7 +211,17 @@ export function MountainMapView({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono text-[#E3DEC9] tabular-nums">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs font-mono text-[#E3DEC9] tabular-nums">
+          {state.annualPeakTournamentPending && (
+            <button
+              type="button"
+              onClick={onOpenPeakTournamentModal}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#B5332A] hover:bg-[#992921] text-white font-sans font-semibold transition-colors whitespace-nowrap"
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span>长老峰主大比（待启幕）</span>
+            </button>
+          )}
           {state.candidates.length > 0 && (
             <button
               type="button"
@@ -477,39 +516,42 @@ export function MountainMapView({
                         <Flame className="w-4 h-4 text-[#B5332A]" />
                         <span>快捷开炉炼丹</span>
                       </h3>
-                      <span className="text-[11px] text-[#645C50]">丹阁等级越高消耗越低</span>
+                      <span className="text-[11px] text-[#645C50]">丹器库房可炼全部 7 阶丹方</span>
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onQuickBrewPill('qi')}
-                        className="p-2.5 rounded-lg bg-white/80 hover:bg-white border border-[#221F1A]/15 text-center space-y-0.5 transition-colors"
-                      >
-                        <div className="text-xs font-semibold text-[#1E1B16]">聚气丹</div>
-                        <div className="font-mono text-[10px] text-[#267262] tabular-nums">
-                          存 {state.resources.qiPills}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onQuickBrewPill('foundation')}
-                        className="p-2.5 rounded-lg bg-white/80 hover:bg-white border border-[#221F1A]/15 text-center space-y-0.5 transition-colors"
-                      >
-                        <div className="text-xs font-semibold text-[#B58225]">筑基丹</div>
-                        <div className="font-mono text-[10px] text-[#B58225] tabular-nums">
-                          存 {state.resources.foundationPills}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onQuickBrewPill('longevity')}
-                        className="p-2.5 rounded-lg bg-white/80 hover:bg-white border border-[#221F1A]/15 text-center space-y-0.5 transition-colors"
-                      >
-                        <div className="text-xs font-semibold text-[#B5332A]">延寿丹</div>
-                        <div className="font-mono text-[10px] text-[#B5332A] tabular-nums">
-                          存 {state.resources.longevityPills}
-                        </div>
-                      </button>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {(
+                        [
+                          { id: 'qi' as PillType, name: '聚气丹', stock: state.resources.qiPills, req: 1, color: '#267262' },
+                          { id: 'foundation' as PillType, name: '筑基丹', stock: state.resources.foundationPills, req: 1, color: '#B58225' },
+                          { id: 'spiritCore' as PillType, name: '凝元金丹', stock: state.resources.spiritCorePills ?? 0, req: 2, color: '#1F6A5A' },
+                          { id: 'longevity' as PillType, name: '延寿丹', stock: state.resources.longevityPills, req: 2, color: '#B5332A' },
+                        ]
+                      ).map((item) => {
+                        const locked = bLevel < item.req;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            disabled={locked}
+                            onClick={() => onQuickBrewPill(item.id)}
+                            className={`p-2 rounded-lg border text-center space-y-0.5 transition-colors ${
+                              locked
+                                ? 'bg-[#E3DCCB] border-[#221F1A]/10 text-[#8B8273] cursor-not-allowed'
+                                : 'bg-white/80 hover:bg-white border-[#221F1A]/15'
+                            }`}
+                          >
+                            <div
+                              className="text-xs font-semibold"
+                              style={{ color: locked ? undefined : item.color }}
+                            >
+                              {item.name}
+                            </div>
+                            <div className="font-mono text-[10px] text-[#645C50] tabular-nums">
+                              {locked ? `需Lv.${item.req}` : `存 ${item.stock}`}
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -520,10 +562,10 @@ export function MountainMapView({
                     <div className="flex items-center justify-between">
                       <h3 className="font-serif text-sm font-bold text-[#1E1B16] flex items-center gap-1.5">
                         <Hammer className="w-4 h-4 text-[#9A6B16]" />
-                        <span>快捷地火铸器（宝库 {state.artifacts.length} 件）</span>
+                        <span>快捷地火铸器（精金 {state.resources.artifactEssence ?? 0}）</span>
                       </h3>
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {FORGE_TIERS.map((tier) => {
                         const locked = bLevel < tier.minForgeLevel;
                         return (
@@ -532,15 +574,17 @@ export function MountainMapView({
                             type="button"
                             disabled={locked}
                             onClick={() => onQuickForgeArtifact(tier.id)}
-                            className={`p-2.5 rounded-lg border text-center space-y-0.5 transition-colors ${
+                            className={`p-2 rounded-lg border text-center space-y-0.5 transition-colors ${
                               locked
                                 ? 'bg-[#E3DCCB] border-[#221F1A]/10 text-[#8B8273] cursor-not-allowed'
                                 : 'bg-white/80 hover:bg-white border-[#221F1A]/15 text-[#1E1B16]'
                             }`}
                           >
-                            <div className="text-xs font-semibold">{tier.name}</div>
+                            <div className="text-[11px] font-semibold truncate">{tier.name}</div>
                             <div className="font-mono text-[10px] text-[#9A6B16] tabular-nums">
-                              {locked ? `需Lv.${tier.minForgeLevel}` : `${tier.stones}灵石`}
+                              {locked
+                                ? `需Lv.${tier.minForgeLevel}`
+                                : `${tier.stones}石${tier.essence > 0 ? `/${tier.essence}金` : ''}`}
                             </div>
                           </button>
                         );
@@ -936,9 +980,16 @@ export function MountainMapView({
                 </dd>
               </div>
               <div className="flex items-center justify-between py-2 border-b border-[#221F1A]/8">
-                <dt className="text-[#595146]">门派气运（忠×人×阶-损）</dt>
+                <dt className="text-[#595146]">门派气运（忠×人×阶×诸峰-损）</dt>
                 <dd className="font-mono font-semibold text-[#9A6B16]">
                   {sectLuck.currentLuck}
+                  <span
+                    className={`text-xs ml-1.5 ${
+                      sectLuck.peakHarmonyCoeff >= 1 ? 'text-[#1F6556]' : 'text-[#B5332A]'
+                    }`}
+                  >
+                    (诸峰×{sectLuck.peakHarmonyCoeff.toFixed(2)})
+                  </span>
                   {sectLuck.penalty > 0 && (
                     <span className="text-[#B5332A] text-xs ml-1.5">(-{sectLuck.penalty}损)</span>
                   )}
@@ -961,6 +1012,17 @@ export function MountainMapView({
             </button>
           </div>
         </section>
+      )}
+
+      {/* SUBTAB 2: SECT PEAKS, PEAK MASTERS & INTER-PEAK DRAMA */}
+      {subTab === 'peaks' && (
+        <SectPeaksView
+          state={state}
+          onOpenTournamentModal={onOpenPeakTournamentModal}
+          onAssignDisciplePeak={onAssignDisciplePeak}
+          onMediateRelation={onMediatePeakRelation}
+          onInspectDisciple={onInspectDisciple}
+        />
       )}
     </div>
   );

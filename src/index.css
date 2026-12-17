@@ -69,6 +69,99 @@
   animation: driftMist 18s ease-in-out infinite;
 }
 
+@keyframes arenaLungeRight {
+  0% {
+    transform: translateX(0) scale(1);
+  }
+  38% {
+    transform: translateX(22px) scale(1.06);
+  }
+  100% {
+    transform: translateX(0) scale(1);
+  }
+}
+
+.animate-arena-lunge {
+  animation: arenaLungeRight 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes arenaBossHit {
+  0% {
+    transform: translateX(0) scale(1);
+    opacity: 1;
+  }
+  25% {
+    transform: translateX(9px) scale(0.95);
+    opacity: 0.72;
+  }
+  55% {
+    transform: translateX(-6px) scale(1.02);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translateX(0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-arena-hit {
+  animation: arenaBossHit 0.36s ease-out;
+}
+
+@keyframes arenaBossStrike {
+  0% {
+    transform: translateX(0) scale(1);
+  }
+  35% {
+    transform: translateX(-22px) scale(1.06);
+  }
+  100% {
+    transform: translateX(0) scale(1);
+  }
+}
+
+.animate-arena-boss-strike {
+  animation: arenaBossStrike 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes arenaSlashBeam {
+  0% {
+    opacity: 0;
+    transform: translateX(-38%) scaleX(0.45);
+  }
+  30% {
+    opacity: 1;
+    transform: translateX(0%) scaleX(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(48%) scaleX(0.7);
+  }
+}
+
+.animate-arena-slash {
+  animation: arenaSlashBeam 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes damagePopFloat {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.85);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -6px) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -34px) scale(0.96);
+  }
+}
+
+.animate-damage-pop {
+  animation: damagePopFloat 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 /* Clean warm scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

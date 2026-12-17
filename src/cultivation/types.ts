@@ -12,6 +12,30 @@ export type ArtifactCategory = 'weapon' | 'armor' | 'treasure'; // 法兵 / 法�
 
 export type ArtifactRarity = '黄阶' | '玄阶' | '地阶' | '天阶';
 
+export type ArtifactQuality = '凡品' | '良品' | '珍品' | '绝品' | '神品';
+
+export type ForgeTierId = 'standard' | 'spirit' | 'refined' | 'star' | 'immortal';
+
+export type PillType =
+  | 'qi'
+  | 'foundation'
+  | 'spiritCore'
+  | 'longevity'
+  | 'marrowWash'
+  | 'tribulation'
+  | 'enlightenment';
+
+export interface CraftingProgressState {
+  forgeMasteryExp: number;
+  forgeMasteryRank: number; // 0..5
+  alchemyMasteryExp: number;
+  alchemyMasteryRank: number; // 0..5
+  spiritFlameLevel: number; // 1..5
+  totalForged: number;
+  totalTempered: number;
+  totalBrewed: number;
+}
+
 export type SpecialDestinyId =
   | 'heaven_chosen'
   | 'underdog'
@@ -130,6 +154,9 @@ export interface Artifact {
   name: string;
   category: ArtifactCategory;
   rarity: ArtifactRarity;
+  quality?: ArtifactQuality;
+  refineLevel?: number; // 0..9 淬炼强化
+  temperPity?: number;  // 器灵祝福保底次数
   powerBonus: number;
   cultivationBonusPct: number;  // e.g. 0.15 => +15%
   yieldBonusPct: number;        // e.g. 0.20 => +20%
@@ -147,6 +174,70 @@ export interface DiscipleLifeEvent {
   text: string;
 }
 
+export type PeakId = 'jian' | 'dan' | 'qi' | 'ling';
+
+export interface PeakConfig {
+  id: PeakId;
+  name: string;
+  shortName: string;
+  motto: string;
+  preferredClass: DiscipleClass;
+  colorHex: string;
+  masterCultBonusPct: number; // e.g. 0.38 => +38%
+  masterPowerBonusPct: number; // e.g. 0.18 => +18%
+  masterBreakthroughBonus: number; // e.g. 0.08 => +8%
+  discipleCultBonusPct: number; // e.g. 0.10 => +10% when peak has master
+  seasonalBonusLabel: string;
+  description: string;
+}
+
+export interface PeakState {
+  id: PeakId;
+  masterId: string | null;
+  lastElectedYear: number;
+  termCount: number;
+}
+
+export interface PeakRelation {
+  key: string; // sorted `${peakA}:${peakB}`
+  peakA: PeakId;
+  peakB: PeakId;
+  affinity: number; // -100 to +100
+  loreTitle: string;
+  recentDrama: string;
+}
+
+export interface PeakTournamentBout {
+  peakId: PeakId;
+  peakName: string;
+  winnerId: string;
+  winnerName: string;
+  winnerRealm: string;
+  winnerPower: number;
+  runnerUpId?: string;
+  runnerUpName?: string;
+  runnerUpPower?: number;
+  isElderWinner: boolean;
+  wasUpset: boolean;
+  narrative: string;
+}
+
+export interface PeakTournamentRecord {
+  id: string;
+  year: number;
+  season: SeasonIndex;
+  bouts: PeakTournamentBout[];
+  dramaSummary: string;
+}
+
+export interface PeakConflictEventData {
+  peakA: PeakId;
+  peakB: PeakId;
+  conflictKind: 'vein_dispute' | 'forbidden_love' | 'secret_theft' | 'grudge_duel';
+  discipleAId?: string;
+  discipleBId?: string;
+}
+
 export interface Disciple {
   id: string;
   name: string;
@@ -154,6 +245,7 @@ export interface Disciple {
   classType: DiscipleClass;
   tier: DiscipleTier;
   title?: SectTitle | null;
+  peakId?: PeakId;
   rootGrade: RootGrade;
   element: '金' | '木' | '水' | '火' | '土';
   realm: RealmIndex;
@@ -175,6 +267,7 @@ export interface Disciple {
   biography: string;
   lifeEvents: DiscipleLifeEvent[];
   portrait?: PortraitDNA;
+  bonusBasePower?: number; // 圣丹/洗髓永久根基战力
 }
 
 export interface CandidateRecruit {
@@ -196,12 +289,17 @@ export interface CandidateRecruit {
 }
 
 export interface SectResources {
-  spiritStones: number;    // 灵石
-  spiritHerbs: number;     // 灵草
-  qiPills: number;         // 聚气丹
-  foundationPills: number; // 筑基破境丹
-  longevityPills: number;  // 延寿丹
-  prestige: number;        // 宗门声望
+  spiritStones: number;      // 灵石
+  spiritHerbs: number;       // 灵草
+  artifactEssence: number;   // 器魂精金
+  qiPills: number;           // 一阶 · 聚气丹
+  foundationPills: number;   // 二阶 · 筑基破境丹
+  spiritCorePills: number;   // 三阶 · 凝元金丹
+  longevityPills: number;    // 四阶 · 九转延寿丹
+  marrowWashPills: number;   // 五阶 · 紫府洗髓丹
+  tribulationPills: number;  // 六阶 · 渡劫护道仙丹
+  enlightenmentPills: number;// 七阶 · 太初悟道圣丹
+  prestige: number;          // 宗门声望
 }
 
 export interface MapYieldPopup {
@@ -242,12 +340,27 @@ export interface BornChildInfo {
   portrait?: PortraitDNA;
 }
 
+export interface GateChallengerInfo {
+  name: string;
+  sectName: string;
+  title: string;
+  realmLabel: string;
+  gender: '男' | '女';
+  classType: DiscipleClass;
+  element: '金' | '木' | '水' | '火' | '土';
+  power: number;
+  taunt: string;
+  portrait?: PortraitDNA;
+}
+
 export interface ActiveSectEvent {
   id: string;
   kind:
     | 'ROMANCE_PROPOSAL'
     | 'CHILD_BIRTH'
     | 'DEMON_RAID'
+    | 'GATE_CHALLENGE'
+    | 'PEAK_CONFLICT'
     | 'ANCIENT_RECIPE'
     | 'SPIRIT_VEIN_SURGE'
     | 'WANDERING_GENIUS'
@@ -268,6 +381,8 @@ export interface ActiveSectEvent {
   involvedDiscipleIds: string[];
   recommendedPower?: number;
   childData?: BornChildInfo;
+  challengerData?: GateChallengerInfo;
+  peakConflictData?: PeakConflictEventData;
   choices: SectEventChoice[];
 }
 
@@ -290,8 +405,70 @@ export interface ExpeditionReport {
   gainedHerbs: number;
   gainedPills: number;
   gainedPrestige: number;
+  gainedEssence?: number;
   gainedArtifactName?: string;
   injuredName?: string;
+}
+
+export interface IdleExpeditionLoot {
+  spiritStones: number;
+  spiritHerbs: number;
+  artifactEssence: number;
+  qiPills: number;
+  foundationPills: number;
+  prestige: number;
+  discipleExp: number;
+  artifactNames: string[];
+}
+
+export interface IdleExpeditionState {
+  realmId: SecretRealmConfig['id'];
+  squadIds: string[];
+  running: boolean;
+  wavesCleared: number;
+  pendingLoot: IdleExpeditionLoot;
+  recentLogs: string[];
+}
+
+export type MortalRealmId =
+  | 'border_snow'
+  | 'jiangnan_scholar'
+  | 'plague_village'
+  | 'changan_merchant'
+  | 'peach_blossom'
+  | 'jianghu_blade';
+
+export interface MortalMirrorRecord {
+  id: string;
+  year: number;
+  season: SeasonIndex;
+  realmId: MortalRealmId;
+  realmName: string;
+  discipleId: string;
+  discipleName: string;
+  endingTitle: string;
+  summary: string;
+  patriarchExpGain: number;
+  discipleExpGain: number;
+  disciplePowerGain: number;
+  discipleLifespanGain: number;
+  loyaltyDelta: number;
+  gainedTraitName?: string;
+}
+
+export interface MortalMirrorSession {
+  realmId: MortalRealmId;
+  discipleId: string;
+  step: 1 | 2;
+  act1ChoiceId?: string;
+  accPatriarchExp: number;
+  accDiscipleExp: number;
+  accPower: number;
+  accLifespan: number;
+  accLoyalty: number;
+  accPrestige: number;
+  accLogSnippets: string[];
+  pendingTrait?: DiscipleTrait;
 }
 
 export interface PatriarchState {
@@ -308,6 +485,15 @@ export interface SectLuckBreakdown {
   discipleCount: number;
   rankCoeff: number;
   baseLuck: number;
+  peakHarmonyCoeff: number; // e.g. 0.68..1.38
+  peakLuckDelta: number; // signed luck points added/removed by inter-peak relations & peak masters
+  peakHarmonyLabel: string; // e.g. '四峰同心·紫气东来' | '诸峰和睦' | '暗流分庭' | '内斗分裂·灵脉反噬'
+  peakHarmonyTone: 'jade' | 'gold' | 'amber' | 'crimson';
+  alliedPairCount: number;
+  hostilePairCount: number;
+  seatedPeakMasters: number;
+  peakMasterLuckPct: number; // e.g. 0..0.05
+  patternBonusPct: number; // e.g. +0.10, +0.04, 0, -0.08
   penalty: number;
   currentLuck: number;
 }
@@ -319,11 +505,13 @@ export interface SectGameState {
   year: number;
   season: SeasonIndex;
   rankIndex: number; // 0: 不入流, 1: 三流仙门, 2: 二流宗门, 3: 一流大派, 4: 仙道圣地
+  dailyLuck?: number; // 当天幸运值 1-100（每季更替，影响外敌入侵/踢山门/秘境挂机）
   patriarch: PatriarchState;
   luckPenalty: number;
   deathCount: number;
   betrayalCount: number;
   resources: SectResources;
+  crafting: CraftingProgressState;
   buildings: Record<BuildingId, BuildingState>;
   disciples: Disciple[];
   artifacts: Artifact[]; // Unequipped sect armory inventory
@@ -333,6 +521,15 @@ export interface SectGameState {
   sectLogs: ChronicleEntry[];  // 门派日志：记录宗门日常琐事与全量动态
   activeEvent: ActiveSectEvent | null;
   lastExpeditionReport: ExpeditionReport | null;
+  idleExpedition?: IdleExpeditionState;
+  peaks?: Record<PeakId, PeakState>;
+  peakRelations?: PeakRelation[];
+  annualPeakTournamentPending?: boolean;
+  lastPeakTournamentYear?: number;
+  peakTournamentHistory?: PeakTournamentRecord[];
+  activeMortalSession?: MortalMirrorSession | null;
+  mortalMirrorCooldown?: number;
+  mortalMirrorHistory?: MortalMirrorRecord[];
   ascendedCount: number;
   totalBreakthroughs: number;
   expeditionCooldown: number; // seasons remaining

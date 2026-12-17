@@ -35,7 +35,10 @@ export function SectTopBar({
       label: readyBreakthroughCount > 0 ? `门人名录 (${readyBreakthroughCount}可破境)` : '门人名录',
     },
     { id: 'alchemy', label: '丹器库房' },
-    { id: 'expedition', label: '秘境历练' },
+    {
+      id: 'expedition',
+      label: state.activeMortalSession ? '秘境尘缘 (入镜中)' : '秘境尘缘',
+    },
     {
       id: 'ascension',
       label: state.patriarch.ascended

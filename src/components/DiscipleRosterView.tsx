@@ -13,14 +13,18 @@ import {
   X,
   Wand2,
   ScrollText,
+  Mountain,
 } from 'lucide-react';
 import {
   ARTIFACT_CATEGORY_META,
+  ARTIFACT_QUALITY_META,
   ARTIFACT_RARITY_META,
   BUILDINGS,
   BUILDING_IDS,
   CLASS_META,
   MAX_EQUIPMENT_SLOTS,
+  PEAK_CONFIGS,
+  PEAK_IDS,
   REALM_DATA,
   SEASONS,
   SPECIAL_DESTINIES,
@@ -30,17 +34,24 @@ import {
 import {
   computeDiscipleBasePower,
   getBreakthroughChance,
+  getDefaultPeakForClass,
   getDiscipleCap,
+  getDisciplePeakMasterOf,
   getEffectiveMaxAge,
   getElderCap,
+  getPeakCultivationBonusForDisciple,
+  getPeaksState,
   getRealmDisplay,
   getTierCaps,
   getTopTenDisciples,
   getTopTenRankOf,
+  previewDiscipleAssignment,
 } from '../cultivation/engine';
 import {
   BuildingId,
   DiscipleTier,
+  PeakId,
+  PillType,
   SectGameState,
 } from '../cultivation/types';
 import { DisciplePortrait } from './DisciplePortrait';
@@ -50,8 +61,12 @@ interface DiscipleRosterViewProps {
   selectedDiscipleId: string | null;
   onSelectDisciple: (id: string) => void;
   onAssignRole: (discipleId: string, target: BuildingId | 'meditate') => void;
-  onFeedPill: (discipleId: string, pillType: 'qi' | 'longevity') => void;
-  onBreakthrough: (discipleId: string, usePill: boolean) => void;
+  onAssignPeak: (discipleId: string, peakId: PeakId) => void;
+  onFeedPill: (discipleId: string, pillType: PillType) => void;
+  onBreakthrough: (
+    discipleId: string,
+    pillMode: 'none' | 'foundation' | 'tribulation'
+  ) => void;
   onExpel: (discipleId: string) => void;
   onEquipArtifact: (discipleId: string, artifactId: string) => void;
   onUnequipArtifact: (discipleId: string, artifactId: string) => void;
@@ -63,6 +78,7 @@ interface DiscipleRosterViewProps {
   onBatchExpel: (ids: string[]) => void;
   onArrangeMarriage: (discAId: string, discBId: string) => void;
   onPrayForChild: (discipleId: string) => void;
+  onInviteMortalMirror: (discipleId: string) => void;
 }
 
 export function DiscipleRosterView({
@@ -70,6 +86,7 @@ export function DiscipleRosterView({
   selectedDiscipleId,
   onSelectDisciple,
   onAssignRole,
+  onAssignPeak,
   onFeedPill,
   onBreakthrough,
   onExpel,
@@ -83,12 +100,17 @@ export function DiscipleRosterView({
   onBatchExpel,
   onArrangeMarriage,
   onPrayForChild,
+  onInviteMortalMirror,
 }: DiscipleRosterViewProps) {
   const [viewMode, setViewMode] = useState<'roster' | 'honors'>('roster');
   const [tierFilter, setTierFilter] = useState<'all' | DiscipleTier>('all');
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [equipPickerOpen, setEquipPickerOpen] = useState<boolean>(false);
   const [selectedMatchId, setSelectedMatchId] = useState<string>('');
+  const [hoveredAssignTarget, setHoveredAssignTarget] = useState<BuildingId | 'meditate' | null>(
+    null
+  );
+  const [hoveredPeakId, setHoveredPeakId] = useState<PeakId | null>(null);
 
   const validCheckedIds = checkedIds.filter((id) =>
     state.disciples.some((d) => d.id === id && d.tier !== 'inner')
@@ -436,6 +458,18 @@ export function DiscipleRosterView({
 
                         <div className="text-[11px] text-[#645C50] flex items-center justify-between gap-2 pt-0.5 tabular-nums">
                           <span className="truncate">
+                            {(() => {
+                              const masterOf = getDisciplePeakMasterOf(state, d.id);
+                              const dPeakId = d.peakId ?? getDefaultPeakForClass(d.classType);
+                              return masterOf ? (
+                                <strong style={{ color: PEAK_CONFIGS[masterOf].colorHex }}>
+                                  {PEAK_CONFIGS[masterOf].shortName}峰主
+                                </strong>
+                              ) : (
+                                <span>{PEAK_CONFIGS[dPeakId].shortName}</span>
+                              );
+                            })()}
+                            {' · '}
                             {d.assignedBuilding === 'meditate'
                               ? '闭关潜修'
                               : BUILDINGS[d.assignedBuilding].name}
@@ -549,6 +583,127 @@ export function DiscipleRosterView({
               </div>
 
               <div className="p-5 space-y-5">
+                {/* Peak Affiliation & Peak Master Bonus */}
+                {(() => {
+                  const curPeakId =
+                    activeDisciple.peakId ?? getDefaultPeakForClass(activeDisciple.classType);
+                  const masterOf = getDisciplePeakMasterOf(state, activeDisciple.id);
+                  const peakBonus = getPeakCultivationBonusForDisciple(state, activeDisciple);
+                  const totalSpeedPct = Math.round(peakBonus.totalBonusPct * 100);
+                  const btPct = masterOf
+                    ? Math.round(PEAK_CONFIGS[masterOf].masterBreakthroughBonus * 100)
+                    : 0;
+                  const reasons: string[] = [];
+                  if (peakBonus.masterBonusPct > 0 && masterOf) {
+                    reasons.push(
+                      `${PEAK_CONFIGS[masterOf].shortName}峰主修炼 +${Math.round(
+                        peakBonus.masterBonusPct * 100
+                      )}%`
+                    );
+                  }
+                  if (peakBonus.peakAuraBonusPct > 0) {
+                    reasons.push(
+                      `峰主讲道加持 +${Math.round(peakBonus.peakAuraBonusPct * 100)}%`
+                    );
+                  }
+                  if (peakBonus.allianceBonusPct > 0) {
+                    reasons.push(
+                      `友峰同盟共振 +${Math.round(peakBonus.allianceBonusPct * 100)}%`
+                    );
+                  }
+
+                  return (
+                    <div className="rounded-xl bg-[#FAF6EC] border border-[#221F1A]/12 p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-serif text-sm font-bold text-[#1E1B16] flex items-center gap-1.5">
+                          <Mountain
+                            className="w-4 h-4"
+                            style={{ color: PEAK_CONFIGS[curPeakId].colorHex }}
+                          />
+                          <span>
+                            归属：{PEAK_CONFIGS[curPeakId].name}
+                            {masterOf && (
+                              <strong
+                                className="ml-1.5"
+                                style={{ color: PEAK_CONFIGS[masterOf].colorHex }}
+                              >
+                                · 现任峰主
+                              </strong>
+                            )}
+                          </span>
+                        </span>
+                        <span className="text-[11px] font-mono text-[#1F6556] font-semibold tabular-nums">
+                          修炼 +{totalSpeedPct}%
+                          {btPct > 0 ? ` · 破境 +${btPct}%` : ''}
+                        </span>
+                      </div>
+
+                      {reasons.length > 0 && (
+                        <p className="text-[11px] text-[#595146]">
+                          山峰加持：{reasons.join(' · ')}
+                        </p>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {PEAK_IDS.map((pid) => {
+                          const pCfg = PEAK_CONFIGS[pid];
+                          const isCurrent = curPeakId === pid;
+                          return (
+                            <button
+                              key={pid}
+                              type="button"
+                              onMouseEnter={() => setHoveredPeakId(pid)}
+                              onMouseLeave={() => setHoveredPeakId((prev) => (prev === pid ? null : prev))}
+                              onFocus={() => setHoveredPeakId(pid)}
+                              onBlur={() => setHoveredPeakId((prev) => (prev === pid ? null : prev))}
+                              onClick={() => {
+                                if (!isCurrent) onAssignPeak(activeDisciple.id, pid);
+                              }}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+                                isCurrent
+                                  ? 'bg-[#182320] text-[#E8CA83]'
+                                  : 'bg-white hover:bg-[#EFE7D6] text-[#2B261F] border border-[#221F1A]/15'
+                              }`}
+                            >
+                              {isCurrent ? `${pCfg.shortName}（当前）` : `改隶${pCfg.shortName}`}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {hoveredPeakId && (() => {
+                        const hpCfg = PEAK_CONFIGS[hoveredPeakId];
+                        const hpState = getPeaksState(state)[hoveredPeakId];
+                        const hpMaster = hpState.masterId
+                          ? state.disciples.find((d) => d.id === hpState.masterId) ?? null
+                          : null;
+                        const classFits = activeDisciple.classType === hpCfg.preferredClass;
+                        return (
+                          <div className="rounded-lg bg-[#182320] text-[#F4EFE4] px-3 py-2 text-[11px] space-y-1 transition-opacity duration-150">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-serif font-bold text-[#E8CA83]">
+                                {hpCfg.name} · {hpCfg.motto}
+                              </span>
+                              <span className="font-mono text-[#B7E1D3] tabular-nums">
+                                {hpMaster ? `峰主：${hpMaster.name}` : '峰主暂缺（待秋季大比）'}
+                              </span>
+                            </div>
+                            <div className="text-[#D8DFDA] leading-relaxed">
+                              本峰弟子收益：
+                              {hpMaster
+                                ? `享峰主讲道修炼 +${Math.round(hpCfg.discipleCultBonusPct * 100)}%`
+                                : '峰主继任后可享 +10% 讲道加速'}
+                              ；若夺得该峰峰主，享修炼 +{Math.round(hpCfg.masterCultBonusPct * 100)}% · 破境 +
+                              {Math.round(hpCfg.masterBreakthroughBonus * 100)}% · {hpCfg.seasonalBonusLabel}。
+                              {classFits ? `（契合该弟子「${CLASS_META[activeDisciple.classType].label}」道途）` : ''}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  );
+                })()}
+
                 {/* Character Life Chronicle (角色生平记事) */}
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -621,6 +776,8 @@ export function DiscipleRosterView({
                         );
                       }
                       const rMeta = ARTIFACT_RARITY_META[art.rarity];
+                      const qMeta = ARTIFACT_QUALITY_META[art.quality ?? '凡品'];
+                      const refineLv = art.refineLevel ?? 0;
                       return (
                         <div
                           key={art.id}
@@ -631,9 +788,14 @@ export function DiscipleRosterView({
                             <div className="text-xs">
                               <span className="font-serif font-bold" style={{ color: rMeta.colorHex }}>
                                 {art.name}
+                                {refineLv > 0 && (
+                                  <span className="ml-1 font-mono text-[#B5332A]">+{refineLv}</span>
+                                )}
                               </span>
                               <span className="text-[#645C50] ml-1.5">
-                                {art.rarity} · {ARTIFACT_CATEGORY_META[art.category].label}
+                                {art.rarity} ·{' '}
+                                <span style={{ color: qMeta.colorHex }}>{qMeta.label}</span> ·{' '}
+                                {ARTIFACT_CATEGORY_META[art.category].label}
                               </span>
                             </div>
                             <button
@@ -713,9 +875,14 @@ export function DiscipleRosterView({
                                   style={{ color: ARTIFACT_RARITY_META[art.rarity].colorHex }}
                                 >
                                   {art.name}
+                                  {(art.refineLevel ?? 0) > 0 && (
+                                    <span className="ml-1 font-mono text-[#B5332A]">
+                                      +{art.refineLevel}
+                                    </span>
+                                  )}
                                 </span>
                                 <span className="text-[#645C50] ml-1.5 font-mono tabular-nums">
-                                  {art.rarity} · 战力+{art.powerBonus}
+                                  {art.rarity} · {art.quality ?? '凡品'} · 战力+{art.powerBonus}
                                   {art.skill ? ` · ${art.skill.name}` : ''}
                                 </span>
                               </div>
@@ -748,32 +915,48 @@ export function DiscipleRosterView({
                         <p className="text-xs text-[#453F36] tabular-nums">
                           需 {REALM_DATA[activeDisciple.realm].breakthroughStoneCost} 灵石 · 裸破{' '}
                           <strong>
-                            {Math.round(getBreakthroughChance(state, activeDisciple, false) * 100)}%
+                            {Math.round(getBreakthroughChance(state, activeDisciple, 'none') * 100)}%
                           </strong>{' '}
                           · 筑基丹{' '}
                           <strong className="text-[#267262]">
-                            {Math.round(getBreakthroughChance(state, activeDisciple, true) * 100)}%
+                            {Math.round(getBreakthroughChance(state, activeDisciple, 'foundation') * 100)}%
+                          </strong>{' '}
+                          · 渡劫仙丹{' '}
+                          <strong className="text-[#B5332A]">
+                            {Math.round(getBreakthroughChance(state, activeDisciple, 'tribulation') * 100)}%
                           </strong>
                         </p>
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-3 gap-1.5">
                           <button
                             type="button"
-                            onClick={() => onBreakthrough(activeDisciple.id, false)}
-                            className="py-2 px-3 rounded-lg bg-[#EAE3D2] hover:bg-[#DFD6C0] text-[#1E1B16] text-xs font-semibold transition-colors"
+                            onClick={() => onBreakthrough(activeDisciple.id, 'none')}
+                            className="py-2 px-2 rounded-lg bg-[#EAE3D2] hover:bg-[#DFD6C0] text-[#1E1B16] text-xs font-semibold transition-colors whitespace-nowrap"
                           >
                             直接渡劫
                           </button>
                           <button
                             type="button"
                             disabled={state.resources.foundationPills < 1}
-                            onClick={() => onBreakthrough(activeDisciple.id, true)}
-                            className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                            onClick={() => onBreakthrough(activeDisciple.id, 'foundation')}
+                            className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                               state.resources.foundationPills > 0
+                                ? 'bg-[#267262] hover:bg-[#1E5C4F] text-white'
+                                : 'bg-[#DDD5C3] text-[#7A7163] cursor-not-allowed'
+                            }`}
+                          >
+                            筑基丹 ({state.resources.foundationPills})
+                          </button>
+                          <button
+                            type="button"
+                            disabled={(state.resources.tribulationPills ?? 0) < 1}
+                            onClick={() => onBreakthrough(activeDisciple.id, 'tribulation')}
+                            className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                              (state.resources.tribulationPills ?? 0) > 0
                                 ? 'bg-[#B5332A] hover:bg-[#992921] text-white'
                                 : 'bg-[#DDD5C3] text-[#7A7163] cursor-not-allowed'
                             }`}
                           >
-                            赐筑基丹破境 (存{state.resources.foundationPills})
+                            渡劫丹 ({state.resources.tribulationPills ?? 0})
                           </button>
                         </div>
                       </div>
@@ -785,34 +968,82 @@ export function DiscipleRosterView({
                   </div>
                 )}
 
-                {/* Pill Feeding */}
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={state.resources.qiPills < 1 || activeDisciple.realm >= 5}
-                    onClick={() => onFeedPill(activeDisciple.id, 'qi')}
-                    className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 ${
-                      state.resources.qiPills > 0 && activeDisciple.realm < 5
-                        ? 'bg-[#267262] hover:bg-[#1E5C4F] text-white'
-                        : 'bg-[#DDD5C3] text-[#7A7163] cursor-not-allowed'
-                    }`}
-                  >
-                    <Flame className="w-3.5 h-3.5" />
-                    <span>赐聚气丹 ({state.resources.qiPills})</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={state.resources.longevityPills < 1}
-                    onClick={() => onFeedPill(activeDisciple.id, 'longevity')}
-                    className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 ${
-                      state.resources.longevityPills > 0
-                        ? 'bg-[#B58225] hover:bg-[#996C1D] text-white'
-                        : 'bg-[#DDD5C3] text-[#7A7163] cursor-not-allowed'
-                    }`}
-                  >
-                    <Heart className="w-3.5 h-3.5" />
-                    <span>延寿丹 +45年 ({state.resources.longevityPills})</span>
-                  </button>
+                {/* Expanded Multi-Tier Pill Feeding & Mortal Mirror Invite */}
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={state.resources.qiPills < 1 || activeDisciple.realm >= 5}
+                      onClick={() => onFeedPill(activeDisciple.id, 'qi')}
+                      className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
+                        state.resources.qiPills > 0 && activeDisciple.realm < 5
+                          ? 'bg-[#267262] hover:bg-[#1E5C4F] text-white'
+                          : 'bg-[#DDD5C3] text-[#7A7163] cursor-not-allowed'
+                      }`}
+                    >
+                      <Flame className="w-3.5 h-3.5 shrink-0" />
+                      <span>聚气丹 ({state.resources.qiPills})</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={(state.resources.spiritCorePills ?? 0) < 1 || activeDisciple.realm >= 5}
+                      onClick={() => onFeedPill(activeDisciple.id, 'spiritCore')}
+                      className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                        (state.resources.spiritCorePills ?? 0) > 0 && activeDisciple.realm < 5
+                          ? 'bg-[#1F6A5A] hover:bg-[#165346] text-white'
+                          : 'bg-[#DDD5C3] text-[#7A7163] cursor-not-allowed'
+                      }`}
+                    >
+                      凝元金丹 ({state.resources.spiritCorePills ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={state.resources.longevityPills < 1}
+                      onClick={() => onFeedPill(activeDisciple.id, 'longevity')}
+                      className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
+                        state.resources.longevityPills > 0
+                          ? 'bg-[#B58225] hover:bg-[#996C1D] text-white'
+                          : 'bg-[#DDD5C3] text-[#7A7163] cursor-not-allowed'
+                      }`}
+                    >
+                      <Heart className="w-3.5 h-3.5 shrink-0" />
+                      <span>延寿丹 ({state.resources.longevityPills})</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={(state.resources.marrowWashPills ?? 0) < 1}
+                      onClick={() => onFeedPill(activeDisciple.id, 'marrowWash')}
+                      className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                        (state.resources.marrowWashPills ?? 0) > 0
+                          ? 'bg-[#7A3E9D] hover:bg-[#622F80] text-white'
+                          : 'bg-[#DDD5C3] text-[#7A7163] cursor-not-allowed'
+                      }`}
+                      title="永久提升灵根一阶（天灵根改为永久战力+55）"
+                    >
+                      洗髓丹 ({state.resources.marrowWashPills ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={(state.resources.enlightenmentPills ?? 0) < 1}
+                      onClick={() => onFeedPill(activeDisciple.id, 'enlightenment')}
+                      className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                        (state.resources.enlightenmentPills ?? 0) > 0
+                          ? 'bg-[#B5332A] hover:bg-[#992921] text-white'
+                          : 'bg-[#DDD5C3] text-[#7A7163] cursor-not-allowed'
+                      }`}
+                      title="巨额修为 + 寿元 +30 + 永久根基战力 +80 + 反哺宗主"
+                    >
+                      悟道圣丹 ({state.resources.enlightenmentPills ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onInviteMortalMirror(activeDisciple.id)}
+                      className="py-2 px-2.5 rounded-lg bg-[#182320] hover:bg-[#243430] text-[#E8CA83] text-xs font-semibold transition-colors whitespace-nowrap"
+                      title="邀此弟子共入尘缘镜，在凡世经历一段红尘剧情并获得感悟"
+                    >
+                      共入尘缘镜
+                    </button>
+                  </div>
                 </div>
 
                 {/* Partner Marriage & Childbirth Section (道侣与血脉延续) */}
@@ -924,40 +1155,143 @@ export function DiscipleRosterView({
                   )}
                 </div>
 
-                {/* Peak Assignment */}
-                <div className="space-y-2 pt-2 border-t border-[#221F1A]/10">
-                  <div className="text-xs font-semibold text-[#1E1B16] flex items-center gap-1.5">
-                    <Shield className="w-3.5 h-3.5 text-[#267262]" />
-                    <span>仙峰驻守指派</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onAssignRole(activeDisciple.id, 'meditate')}
-                      className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                        activeDisciple.assignedBuilding === 'meditate'
-                          ? 'bg-[#182320] text-[#E8CA83]'
-                          : 'bg-[#EAE3D2] text-[#3B352C] hover:bg-[#DFD6C0]'
-                      }`}
-                    >
-                      闭关潜修
-                    </button>
-                    {BUILDING_IDS.filter((id) => id !== 'gate').map((bId) => (
-                      <button
-                        key={bId}
-                        type="button"
-                        onClick={() => onAssignRole(activeDisciple.id, bId)}
-                        className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                          activeDisciple.assignedBuilding === bId
-                            ? 'bg-[#182320] text-[#E8CA83]'
-                            : 'bg-[#EAE3D2] text-[#3B352C] hover:bg-[#DFD6C0]'
+                {/* Peak Assignment with Hover Yield Tips */}
+                {(() => {
+                  const previewTarget = hoveredAssignTarget ?? activeDisciple.assignedBuilding;
+                  const preview = previewDiscipleAssignment(state, activeDisciple, previewTarget);
+                  const isHovering = hoveredAssignTarget !== null;
+
+                  return (
+                    <div className="space-y-2.5 pt-2 border-t border-[#221F1A]/10">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[#1E1B16] flex items-center gap-1.5">
+                          <Shield className="w-3.5 h-3.5 text-[#267262]" />
+                          <span>仙峰驻守指派</span>
+                        </span>
+                        <span className="text-[11px] text-[#7A7163]">
+                          悬停各岗位可查看收益详情
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {(['meditate', ...BUILDING_IDS.filter((id) => id !== 'gate')] as Array<
+                          BuildingId | 'meditate'
+                        >).map((targetId) => {
+                          const isSelected = activeDisciple.assignedBuilding === targetId;
+                          const isHovered = hoveredAssignTarget === targetId;
+                          const label =
+                            targetId === 'meditate' ? '闭关潜修' : BUILDINGS[targetId].name;
+                          const tipPreview = previewDiscipleAssignment(
+                            state,
+                            activeDisciple,
+                            targetId
+                          );
+
+                          return (
+                            <button
+                              key={targetId}
+                              type="button"
+                              onClick={() => onAssignRole(activeDisciple.id, targetId)}
+                              onMouseEnter={() => setHoveredAssignTarget(targetId)}
+                              onMouseLeave={() =>
+                                setHoveredAssignTarget((prev) => (prev === targetId ? null : prev))
+                              }
+                              onFocus={() => setHoveredAssignTarget(targetId)}
+                              onBlur={() =>
+                                setHoveredAssignTarget((prev) => (prev === targetId ? null : prev))
+                              }
+                              title={`${label}：${tipPreview.yieldHeadline} · 修为 +${tipPreview.expPerSeason}/季`}
+                              className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                                isSelected
+                                  ? 'bg-[#182320] text-[#E8CA83]'
+                                  : isHovered
+                                    ? 'bg-[#D8CEB8] text-[#1E1B16] ring-1 ring-[#B58225]/60'
+                                    : 'bg-[#EAE3D2] text-[#3B352C] hover:bg-[#DFD6C0]'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Live Hover / Current Yield Tip Card */}
+                      <div
+                        className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-1.5 transition-colors duration-150 tabular-nums ${
+                          isHovering
+                            ? 'bg-[#182320] border-[#C8B48B]/60 text-[#F4EFE4] shadow-md'
+                            : 'bg-[#FAF6EC] border-[#221F1A]/12 text-[#2B261F]'
                         }`}
                       >
-                        {BUILDINGS[bId].name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className={`font-serif font-bold ${
+                              isHovering ? 'text-[#E8CA83]' : 'text-[#1E1B16]'
+                            }`}
+                          >
+                            {isHovering ? `收益预览 · ${preview.label}` : `当前指派 · ${preview.label}`}
+                            {preview.isCurrent && isHovering ? '（当前）' : ''}
+                          </span>
+                          <span
+                            className={`text-[11px] font-mono ${
+                              preview.isFull
+                                ? isHovering
+                                  ? 'text-[#F29B95] font-semibold'
+                                  : 'text-[#B5332A] font-semibold'
+                                : isHovering
+                                  ? 'text-[#C8CEC8]'
+                                  : 'text-[#645C50]'
+                            }`}
+                          >
+                            {preview.cap === null
+                              ? '席位：不限'
+                              : `席位：${preview.occupied}/${preview.cap}${
+                                  preview.isFull ? '（已满）' : ''
+                                }`}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px]">
+                          <span className={isHovering ? 'text-[#A8E0CC]' : 'text-[#1F6556] font-semibold'}>
+                            修为：
+                            {activeDisciple.realm >= 5
+                              ? '已臻大圆满'
+                              : `+${preview.expPerSeason}/季（${preview.workFocusMult.toFixed(2)}×）`}
+                            {activeDisciple.realm < 5 && !preview.isCurrent && preview.expDelta !== 0 && (
+                              <strong
+                                className={`ml-1 ${
+                                  preview.expDelta > 0
+                                    ? isHovering
+                                      ? 'text-[#F0C878]'
+                                      : 'text-[#1F6556]'
+                                    : isHovering
+                                      ? 'text-[#F29B95]'
+                                      : 'text-[#B5332A]'
+                                }`}
+                              >
+                                ({preview.expDelta > 0 ? `+${preview.expDelta}` : preview.expDelta})
+                              </strong>
+                            )}
+                          </span>
+                          <span aria-hidden="true" className={isHovering ? 'text-white/25' : 'text-[#221F1A]/25'}>
+                            ·
+                          </span>
+                          <span className={isHovering ? 'text-[#F0C878]' : 'text-[#9A6B16] font-semibold'}>
+                            {preview.yieldHeadline}
+                          </span>
+                        </div>
+
+                        <p
+                          className={`text-[11px] leading-relaxed ${
+                            isHovering ? 'text-[#D6DDD8]' : 'text-[#595146]'
+                          }`}
+                        >
+                          {preview.detailLine}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {state.disciples.length > 1 && (
                   <div className="pt-2 border-t border-[#221F1A]/10 flex justify-end">

@@ -1,22 +1,31 @@
 import { useState } from 'react';
-import { ArrowLeft, ScrollText, Sparkles, User } from 'lucide-react';
+import { ArrowLeft, Check, Mountain, ScrollText, ShieldAlert, Sparkles, Swords, User } from 'lucide-react';
 import {
   ARTIFACT_RARITY_META,
   CLASS_META,
+  PEAK_CONFIGS,
   SEASONS,
   SPECIAL_DESTINIES,
   TIER_META,
   TITLE_META,
 } from '../cultivation/data';
-import { getEffectiveMaxAge, getRealmDisplay } from '../cultivation/engine';
-import { ActiveSectEvent, Disciple, SectResources } from '../cultivation/types';
+import {
+  evaluateDemonRaidOdds,
+  evaluateGateChallengeOdds,
+  getDailyLuckMeta,
+  getEffectiveMaxAge,
+  getPeakRelationKey,
+  getPeakRelationMeta,
+  getPeakRelations,
+  getRealmDisplay,
+} from '../cultivation/engine';
+import { ActiveSectEvent, Disciple, SectGameState } from '../cultivation/types';
 import { DisciplePortrait } from './DisciplePortrait';
 
 interface SectEventModalProps {
   event: ActiveSectEvent | null;
-  resources: SectResources;
-  disciples: Disciple[];
-  onChoose: (choiceId: string) => void;
+  state: SectGameState;
+  onChoose: (choiceId: string, selectedDiscipleId?: string) => void;
 }
 
 function escapeRegExp(str: string): string {
@@ -55,15 +64,30 @@ function renderClickableText(
   });
 }
 
-export function SectEventModal({ event, resources, disciples, onChoose }: SectEventModalProps) {
+export function SectEventModal({ event, state, onChoose }: SectEventModalProps) {
   const [inspectedId, setInspectedId] = useState<string | null>(null);
+  const [selectedChampionId, setSelectedChampionId] = useState<string | null>(null);
   const [lastEventId, setLastEventId] = useState<string | null>(null);
 
   if (!event) return null;
 
+  const { resources, disciples } = state;
+
   if (event.id !== lastEventId) {
     setLastEventId(event.id);
     if (inspectedId !== null) setInspectedId(null);
+    if (event.kind === 'GATE_CHALLENGE') {
+      const healthySorted = disciples
+        .slice()
+        .sort((a, b) => {
+          const injDiff = (a.injuredSeasons > 0 ? 1 : 0) - (b.injuredSeasons > 0 ? 1 : 0);
+          if (injDiff !== 0) return injDiff;
+          return b.power - a.power;
+        });
+      setSelectedChampionId(healthySorted[0]?.id ?? null);
+    } else {
+      setSelectedChampionId(null);
+    }
   }
 
   const inspectedDisciple = inspectedId
@@ -84,25 +108,66 @@ export function SectEventModal({ event, resources, disciples, onChoose }: SectEv
   const isSpecialCalamity =
     event.kind === 'FALL_INTO_DEMON' || event.kind === 'BEAUTY_CALAMITY';
   const isChildBirth = event.kind === 'CHILD_BIRTH';
+  const isDemonRaid = event.kind === 'DEMON_RAID';
+  const isGateChallenge = event.kind === 'GATE_CHALLENGE' && Boolean(event.challengerData);
+  const isPeakConflict = event.kind === 'PEAK_CONFLICT' && Boolean(event.peakConflictData);
 
   const sealColor = isChildBirth
     ? event.childData?.hasSpiritRoot
       ? '#267262'
       : '#6E634D'
-    : isSpecialFortune
-      ? '#B58225'
-      : isSpecialCalamity
-        ? '#9E2A22'
-        : '#B5332A';
+    : isPeakConflict
+      ? '#B5332A'
+      : isGateChallenge
+        ? '#B5332A'
+        : isDemonRaid
+          ? '#9E2A22'
+          : isSpecialFortune
+            ? '#B58225'
+            : isSpecialCalamity
+              ? '#9E2A22'
+              : '#B5332A';
   const sealLines: [string, string] = isChildBirth
     ? event.childData?.hasSpiritRoot
       ? ['道侣', '添丁']
       : ['仙凡', '殊途']
-    : isSpecialFortune
-      ? ['天命', '奇遇']
-      : isSpecialCalamity
-        ? ['修真', '劫难']
-        : ['宗门', '急报'];
+    : isPeakConflict
+      ? ['诸峰', '情仇']
+      : isGateChallenge
+        ? ['踢馆', '叫阵']
+        : isDemonRaid
+          ? ['外敌', '入侵']
+          : isSpecialFortune
+            ? ['天命', '奇遇']
+            : isSpecialCalamity
+              ? ['修真', '劫难']
+              : ['宗门', '急报'];
+
+  const peakConflictRel =
+    isPeakConflict && event.peakConflictData
+      ? getPeakRelations(state).find(
+          (r) =>
+            getPeakRelationKey(r.peakA, r.peakB) ===
+            getPeakRelationKey(event.peakConflictData!.peakA, event.peakConflictData!.peakB)
+        ) ?? null
+      : null;
+
+  const raidOdds = isDemonRaid
+    ? evaluateDemonRaidOdds(state, event.recommendedPower ?? 300)
+    : null;
+  const dailyLuckMeta = getDailyLuckMeta(state.dailyLuck ?? 55);
+
+  const sortedChampions = isGateChallenge
+    ? disciples.slice().sort((a, b) => b.power - a.power)
+    : [];
+  const chosenChampion =
+    isGateChallenge && sortedChampions.length > 0
+      ? sortedChampions.find((d) => d.id === selectedChampionId) ?? sortedChampions[0]
+      : null;
+  const chosenDuelOdds =
+    isGateChallenge && chosenChampion && event.challengerData
+      ? evaluateGateChallengeOdds(state, chosenChampion, event.challengerData.power)
+      : null;
 
   return (
     <div
@@ -111,7 +176,7 @@ export function SectEventModal({ event, resources, disciples, onChoose }: SectEv
       aria-modal="true"
       aria-labelledby="sect-event-title"
     >
-      <div className="paper-surface rounded-2xl border-2 border-[#C8B48B] max-w-xl w-full p-6 sm:p-8 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+      <div className="paper-surface rounded-2xl border-2 border-[#C8B48B] max-w-2xl w-full p-6 sm:p-8 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
         {inspectedDisciple ? (
           /* INLINE CHARACTER DOSSIER VIEW */
           <div className="space-y-4">
@@ -290,6 +355,243 @@ export function SectEventModal({ event, resources, disciples, onChoose }: SectEv
               {renderClickableText(event.description, disciples, (id) => setInspectedId(id))}
             </p>
 
+            {/* INTER-PEAK LOVE/HATE AFFINITY BRIEFING */}
+            {isPeakConflict && event.peakConflictData && peakConflictRel && (
+              <div className="rounded-xl bg-white/85 border border-[#C8B48B]/60 p-4 space-y-2 text-xs tabular-nums">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#221F1A]/10 pb-2">
+                  <span className="font-serif text-sm font-bold text-[#1E1B16] flex items-center gap-1.5">
+                    <Mountain className="w-4 h-4 text-[#B5332A]" />
+                    <span>
+                      {PEAK_CONFIGS[event.peakConflictData.peakA].name} ×{' '}
+                      {PEAK_CONFIGS[event.peakConflictData.peakB].name} · {peakConflictRel.loreTitle}
+                    </span>
+                  </span>
+                  <span
+                    className="font-mono font-bold"
+                    style={{ color: getPeakRelationMeta(peakConflictRel.affinity).colorHex }}
+                  >
+                    {getPeakRelationMeta(peakConflictRel.affinity).label}（关系{' '}
+                    {peakConflictRel.affinity > 0
+                      ? `+${peakConflictRel.affinity}`
+                      : peakConflictRel.affinity}
+                    ）
+                  </span>
+                </div>
+                <p className="text-[#453F36] leading-relaxed">{peakConflictRel.recentDrama}</p>
+              </div>
+            )}
+
+            {/* DEMON RAID COMPOSITE COMBAT BREAKDOWN */}
+            {isDemonRaid && raidOdds && (
+              <div className="rounded-xl bg-white/85 border border-[#B5332A]/25 p-4 space-y-3 text-xs tabular-nums">
+                <div className="flex items-center justify-between gap-2 border-b border-[#221F1A]/10 pb-2">
+                  <span className="font-serif text-sm font-bold text-[#1E1B16] flex items-center gap-1.5">
+                    <ShieldAlert className="w-4 h-4 text-[#B5332A]" />
+                    <span>护山大阵 · 战前胜负推演</span>
+                  </span>
+                  <span
+                    className={`font-mono font-bold text-sm ${
+                      raidOdds.winChance >= 0.65
+                        ? 'text-[#1F6556]'
+                        : raidOdds.winChance >= 0.45
+                          ? 'text-[#B58225]'
+                          : 'text-[#B5332A]'
+                    }`}
+                  >
+                    预估胜率 {Math.round(raidOdds.winChance * 100)}%
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono">
+                  <div className="bg-[#F4EFE4] rounded-lg p-2.5 border border-[#221F1A]/8">
+                    <div className="text-[11px] text-[#645C50]">全宗基础战力</div>
+                    <div className="text-sm font-bold text-[#1E1B16] mt-0.5">
+                      {raidOdds.basePower}
+                    </div>
+                  </div>
+                  <div className="bg-[#F4EFE4] rounded-lg p-2.5 border border-[#221F1A]/8">
+                    <div className="text-[11px] text-[#645C50]">
+                      全宗忠诚 ({raidOdds.avgLoyalty}%)
+                    </div>
+                    <div
+                      className={`text-sm font-bold mt-0.5 ${
+                        raidOdds.loyaltyBonusPct >= 0 ? 'text-[#1F6556]' : 'text-[#B5332A]'
+                      }`}
+                    >
+                      {raidOdds.loyaltyBonusPct >= 0
+                        ? `+${raidOdds.loyaltyBonusPct}%`
+                        : `${raidOdds.loyaltyBonusPct}%`}
+                    </div>
+                  </div>
+                  <div className="bg-[#F4EFE4] rounded-lg p-2.5 border border-[#221F1A]/8">
+                    <div className="text-[11px] text-[#645C50]">
+                      今日幸运 ({raidOdds.dailyLuck}·{dailyLuckMeta.label})
+                    </div>
+                    <div
+                      className="text-sm font-bold mt-0.5"
+                      style={{ color: dailyLuckMeta.colorHex }}
+                    >
+                      {raidOdds.luckBonusPct >= 0
+                        ? `+${raidOdds.luckBonusPct}%`
+                        : `${raidOdds.luckBonusPct}%`}
+                    </div>
+                  </div>
+                  <div className="bg-[#F4EFE4] rounded-lg p-2.5 border border-[#221F1A]/8">
+                    <div className="text-[11px] text-[#645C50]">综合战力 vs 敌军</div>
+                    <div className="text-sm font-bold text-[#9A6B16] mt-0.5">
+                      {raidOdds.effectivePower} / {event.recommendedPower ?? 300}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* GATE CHALLENGE (踢山门) CHALLENGER CARD & CHAMPION SELECTOR */}
+            {isGateChallenge && event.challengerData && (
+              <div className="space-y-3.5">
+                <div className="rounded-xl bg-[#182320] text-[#F4EFE4] border border-[#C8B48B]/40 p-4 flex items-center gap-4">
+                  <div className="w-16 h-20 rounded-lg overflow-hidden border border-[#DFC99B]/50 shrink-0">
+                    <DisciplePortrait
+                      name={event.challengerData.name}
+                      gender={event.challengerData.gender}
+                      classType={event.challengerData.classType}
+                      portrait={event.challengerData.portrait}
+                      realm={2}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div className="font-serif text-base font-bold text-[#FAF7F0]">
+                        {event.challengerData.sectName} · {event.challengerData.title}【
+                        {event.challengerData.name}】
+                      </div>
+                      <span className="font-mono text-xs font-bold text-[#F0C878] tabular-nums">
+                        战力 {event.challengerData.power}
+                      </span>
+                    </div>
+                    <div className="text-xs text-[#C8CEC8]">
+                      {event.challengerData.realmLabel} · {event.challengerData.element}灵根 ·{' '}
+                      {CLASS_META[event.challengerData.classType].label}
+                    </div>
+                    <p className="text-xs text-[#E3DEC9] italic leading-relaxed pt-0.5">
+                      {event.challengerData.taunt}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Clickable Disciple Champion Picker */}
+                <div className="rounded-xl bg-white/85 border border-[#221F1A]/15 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-serif text-sm font-bold text-[#1E1B16] flex items-center gap-1.5">
+                      <Swords className="w-4 h-4 text-[#B5332A]" />
+                      <span>择选一名弟子登台迎战</span>
+                    </span>
+                    <span className="text-xs font-mono text-[#645C50] tabular-nums">
+                      今日幸运 {state.dailyLuck ?? 55}（{dailyLuckMeta.label}）
+                    </span>
+                  </div>
+
+                  {sortedChampions.length === 0 ? (
+                    <p className="text-xs text-[#8C3B35]">宗门暂无弟子可出战，只得闭门谢客。</p>
+                  ) : (
+                    <div className="grid sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                      {sortedChampions.map((d) => {
+                        const selected = chosenChampion?.id === d.id;
+                        const dOdds = evaluateGateChallengeOdds(
+                          state,
+                          d,
+                          event.challengerData!.power
+                        );
+                        const pct = Math.round(dOdds.winChance * 100);
+                        return (
+                          <div
+                            key={d.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => setSelectedChampionId(d.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setSelectedChampionId(d.id);
+                              }
+                            }}
+                            className={`p-2.5 rounded-xl border text-left flex items-center gap-2.5 transition-all cursor-pointer ${
+                              selected
+                                ? 'bg-[#FAF5E9] border-[#B5332A] shadow-sm'
+                                : 'bg-white border-[#221F1A]/10 hover:border-[#221F1A]/30'
+                            }`}
+                          >
+                            <div className="w-10 h-10 rounded-full overflow-hidden border border-[#221F1A]/15 shrink-0">
+                              <DisciplePortrait
+                                name={d.name}
+                                gender={d.gender}
+                                classType={d.classType}
+                                portrait={d.portrait}
+                                realm={d.realm}
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="font-serif text-sm font-bold text-[#1E1B16] truncate">
+                                  {d.name}
+                                  {d.injuredSeasons > 0 && (
+                                    <span className="ml-1 text-[11px] text-[#B5332A] font-sans">
+                                      (负伤)
+                                    </span>
+                                  )}
+                                </span>
+                                <span
+                                  className={`font-mono text-xs font-bold tabular-nums shrink-0 ${
+                                    pct >= 65
+                                      ? 'text-[#1F6556]'
+                                      : pct >= 45
+                                        ? 'text-[#B58225]'
+                                        : 'text-[#B5332A]'
+                                  }`}
+                                >
+                                  胜率 {pct}%
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[#595146] tabular-nums">
+                                <span className="truncate">
+                                  {getRealmDisplay(d.realm, d.stage)} · 战力 {dOdds.effectivePower}
+                                </span>
+                                {selected && <Check className="w-3.5 h-3.5 text-[#B5332A] shrink-0" />}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {chosenChampion && chosenDuelOdds && (
+                    <div className="pt-2 border-t border-[#221F1A]/10 flex flex-wrap items-center justify-between gap-2 text-xs text-[#453F36] tabular-nums">
+                      <span>
+                        已点将：<strong className="font-serif text-[#1E1B16]">{chosenChampion.name}</strong>
+                        （基础战力 {chosenDuelOdds.basePower} · 忠心{' '}
+                        {chosenDuelOdds.loyaltyBonusPct >= 0
+                          ? `+${chosenDuelOdds.loyaltyBonusPct}%`
+                          : `${chosenDuelOdds.loyaltyBonusPct}%`}{' '}
+                        · 运势{' '}
+                        {chosenDuelOdds.luckBonusPct >= 0
+                          ? `+${chosenDuelOdds.luckBonusPct}%`
+                          : `${chosenDuelOdds.luckBonusPct}%`}
+                        {chosenDuelOdds.injuredPenaltyPct < 0 ? ' · 负伤 -25%' : ''}）
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setInspectedId(chosenChampion.id)}
+                        className="text-[#1F6556] hover:text-[#B5332A] underline decoration-dotted underline-offset-2 font-medium"
+                      >
+                        查看档案
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Newborn Spirit-Root Test Summary Card */}
             {event.kind === 'CHILD_BIRTH' && event.childData && (
               <div className="rounded-xl bg-white/80 border border-[#221F1A]/14 p-4 space-y-2 text-xs">
@@ -345,7 +647,7 @@ export function SectEventModal({ event, resources, disciples, onChoose }: SectEv
             )}
 
             {/* Quick Clickable Involved Disciples Bar */}
-            {involvedDisciples.length > 0 && (
+            {involvedDisciples.length > 0 && !isGateChallenge && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#645C50] pt-0.5">
                 <span className="inline-flex items-center gap-1">
                   <User className="w-3.5 h-3.5 text-[#267262]" />
@@ -372,7 +674,19 @@ export function SectEventModal({ event, resources, disciples, onChoose }: SectEv
                 const lacksHerbs = Boolean(
                   choice.costHerbs && resources.spiritHerbs < choice.costHerbs
                 );
-                const disabled = lacksStones || lacksHerbs;
+                const isAcceptDuel = isGateChallenge && choice.id === 'accept_duel';
+                const disabled = lacksStones || lacksHerbs || (isAcceptDuel && !chosenChampion);
+
+                let displayLabel = choice.label;
+                if (isAcceptDuel && chosenChampion && chosenDuelOdds) {
+                  displayLabel = `派【${chosenChampion.name}】登台迎战（预估胜率 ${Math.round(
+                    chosenDuelOdds.winChance * 100
+                  )}%）`;
+                } else if (isDemonRaid && choice.id === 'fight' && raidOdds) {
+                  displayLabel = `开启护山剑阵，全宗迎战（综合战力 ${raidOdds.effectivePower} · 胜率 ${Math.round(
+                    raidOdds.winChance * 100
+                  )}%）`;
+                }
 
                 return (
                   <button
@@ -381,19 +695,41 @@ export function SectEventModal({ event, resources, disciples, onChoose }: SectEv
                     disabled={disabled}
                     onClick={() => {
                       setInspectedId(null);
-                      onChoose(choice.id);
+                      onChoose(choice.id, isAcceptDuel ? chosenChampion?.id : undefined);
                     }}
                     className={`w-full text-left p-4 rounded-xl border transition-all space-y-1 ${
                       disabled
                         ? 'bg-[#E5DEC9]/60 border-[#221F1A]/10 text-[#8A8172] cursor-not-allowed'
-                        : 'bg-white/85 hover:bg-white border-[#221F1A]/15 hover:border-[#B5332A]'
+                        : isAcceptDuel || (isDemonRaid && choice.id === 'fight')
+                          ? 'bg-[#B5332A] hover:bg-[#992921] border-[#8D231C] text-white'
+                          : 'bg-white/85 hover:bg-white border-[#221F1A]/15 hover:border-[#B5332A]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-3">
-                      <span className="text-sm font-semibold text-[#1E1B16]">{choice.label}</span>
-                      {disabled && <span className="text-xs text-[#B5332A] shrink-0">资源不足</span>}
+                      <span
+                        className={`text-sm font-semibold ${
+                          !disabled && (isAcceptDuel || (isDemonRaid && choice.id === 'fight'))
+                            ? 'text-white'
+                            : 'text-[#1E1B16]'
+                        }`}
+                      >
+                        {displayLabel}
+                      </span>
+                      {disabled && (
+                        <span className="text-xs text-[#B5332A] shrink-0">
+                          {isAcceptDuel ? '无可战弟子' : '资源不足'}
+                        </span>
+                      )}
                     </div>
-                    <p className="text-xs text-[#595146]">{choice.hint}</p>
+                    <p
+                      className={`text-xs ${
+                        !disabled && (isAcceptDuel || (isDemonRaid && choice.id === 'fight'))
+                          ? 'text-[#F8E4DF]'
+                          : 'text-[#595146]'
+                      }`}
+                    >
+                      {choice.hint}
+                    </p>
                   </button>
                 );
               })}

@@ -1,5 +1,6 @@
 import {
   ArtifactCategory,
+  ArtifactQuality,
   ArtifactRarity,
   ArtifactSkill,
   BuildingConfig,
@@ -7,10 +8,16 @@ import {
   DiscipleClass,
   DiscipleTier,
   DiscipleTrait,
+  ForgeTierId,
+  PeakConfig,
+  PeakId,
+  PeakRelation,
+  PillType,
   RealmIndex,
   RootGrade,
   SecretRealmConfig,
   SectDoctrine,
+  SectResources,
   SectTitle,
   SpecialDestinyConfig,
   SpecialDestinyId,
@@ -135,6 +142,126 @@ export const ARTIFACT_RARITY_META: Record<
     effectSummary: '战力 ×3.5 · 修炼/破境/寿元全面跃升 · 必带镇宗天阶法则神技',
   },
 };
+
+export const ARTIFACT_RARITY_ORDER: ArtifactRarity[] = ['黄阶', '玄阶', '地阶', '天阶'];
+
+export const ARTIFACT_QUALITY_META: Record<
+  ArtifactQuality,
+  { label: string; colorHex: string; multiplier: number; essenceYieldBonus: number }
+> = {
+  凡品: { label: '凡品', colorHex: '#7A7163', multiplier: 1.0, essenceYieldBonus: 0 },
+  良品: { label: '良品', colorHex: '#267262', multiplier: 1.15, essenceYieldBonus: 1 },
+  珍品: { label: '珍品', colorHex: '#2B5B8C', multiplier: 1.32, essenceYieldBonus: 2 },
+  绝品: { label: '绝品', colorHex: '#9A6B16', multiplier: 1.55, essenceYieldBonus: 4 },
+  神品: { label: '神品', colorHex: '#B5332A', multiplier: 1.85, essenceYieldBonus: 7 },
+};
+
+export const MAX_ARTIFACT_REFINE_LEVEL = 9;
+
+// 淬炼强化梯度 (+1 ~ +9)：每级在基础数值上叠增 +18% 战力与词条威能
+export const ARTIFACT_TEMPER_STEPS: Array<{
+  targetLevel: number;
+  baseSuccess: number;
+  baseStones: number;
+  baseEssence: number;
+  masteryExp: number;
+}> = [
+  { targetLevel: 1, baseSuccess: 1.0, baseStones: 45, baseEssence: 1, masteryExp: 12 },
+  { targetLevel: 2, baseSuccess: 0.96, baseStones: 75, baseEssence: 2, masteryExp: 18 },
+  { targetLevel: 3, baseSuccess: 0.88, baseStones: 120, baseEssence: 3, masteryExp: 25 },
+  { targetLevel: 4, baseSuccess: 0.78, baseStones: 180, baseEssence: 4, masteryExp: 34 },
+  { targetLevel: 5, baseSuccess: 0.66, baseStones: 260, baseEssence: 6, masteryExp: 46 },
+  { targetLevel: 6, baseSuccess: 0.54, baseStones: 380, baseEssence: 9, masteryExp: 60 },
+  { targetLevel: 7, baseSuccess: 0.42, baseStones: 540, baseEssence: 13, masteryExp: 78 },
+  { targetLevel: 8, baseSuccess: 0.30, baseStones: 760, baseEssence: 18, masteryExp: 100 },
+  { targetLevel: 9, baseSuccess: 0.20, baseStones: 1080, baseEssence: 25, masteryExp: 135 },
+];
+
+// 器道造诣等级 (0..5)
+export const FORGE_MASTERY_RANKS = [
+  { rank: 0, title: '一阶炼器徒', expReq: 0, qualityBonus: 0, temperBonus: 0, rarityBonus: 0 },
+  { rank: 1, title: '二阶玄铁匠', expReq: 90, qualityBonus: 0.08, temperBonus: 0.04, rarityBonus: 0.04 },
+  { rank: 2, title: '三阶灵器师', expReq: 240, qualityBonus: 0.16, temperBonus: 0.08, rarityBonus: 0.08 },
+  { rank: 3, title: '四阶地火大师', expReq: 520, qualityBonus: 0.25, temperBonus: 0.12, rarityBonus: 0.13 },
+  { rank: 4, title: '五阶天工宗师', expReq: 980, qualityBonus: 0.35, temperBonus: 0.16, rarityBonus: 0.18 },
+  { rank: 5, title: '六阶仙器道祖', expReq: 1700, qualityBonus: 0.48, temperBonus: 0.22, rarityBonus: 0.25 },
+] as const;
+
+// 丹道品阶等级 (0..5)
+export const ALCHEMY_MASTERY_RANKS = [
+  { rank: 0, title: '一品采药童', expReq: 0, bonusYieldChance: 0.08, potencyMult: 1.0, costDiscount: 0 },
+  { rank: 1, title: '二品炼丹师', expReq: 80, bonusYieldChance: 0.16, potencyMult: 1.08, costDiscount: 0.04 },
+  { rank: 2, title: '三品玄丹师', expReq: 220, bonusYieldChance: 0.24, potencyMult: 1.16, costDiscount: 0.08 },
+  { rank: 3, title: '四品地丹大师', expReq: 480, bonusYieldChance: 0.33, potencyMult: 1.25, costDiscount: 0.12 },
+  { rank: 4, title: '五品天丹宗师', expReq: 920, bonusYieldChance: 0.42, potencyMult: 1.35, costDiscount: 0.16 },
+  { rank: 5, title: '六品九转丹圣', expReq: 1600, bonusYieldChance: 0.54, potencyMult: 1.48, costDiscount: 0.20 },
+] as const;
+
+// 宗门异火品阶 (1..5) — 同时增益炼丹与炼器！
+export const SPIRIT_FLAME_TIERS = [
+  {
+    level: 1,
+    name: '赤炭凡火',
+    colorHex: '#8A5B32',
+    description: '寻常地脉灵炭之火，堪堪用于低阶炼丹与铸器。',
+    upgradeStones: 0,
+    upgradeHerbs: 0,
+    upgradeEssence: 0,
+    alchemyCritBonus: 0,
+    forgeQualityBonus: 0,
+    temperBonus: 0,
+  },
+  {
+    level: 2,
+    name: '青莲地心火',
+    colorHex: '#1F6A5A',
+    description: '凝自地心莲台的碧绿异火，成丹双倍 +8%、炼器成色 +10%、淬炼成功率 +4%。',
+    upgradeStones: 320,
+    upgradeHerbs: 180,
+    upgradeEssence: 6,
+    alchemyCritBonus: 0.08,
+    forgeQualityBonus: 0.10,
+    temperBonus: 0.04,
+  },
+  {
+    level: 3,
+    name: '三昧真火',
+    colorHex: '#B58225',
+    description: '精气神三花聚顶所化真火，成丹双倍 +16%、炼器成色 +20%、淬炼成功率 +8%。',
+    upgradeStones: 780,
+    upgradeHerbs: 420,
+    upgradeEssence: 18,
+    alchemyCritBonus: 0.16,
+    forgeQualityBonus: 0.20,
+    temperBonus: 0.08,
+  },
+  {
+    level: 4,
+    name: '陨落心炎',
+    colorHex: '#9E2A5C',
+    description: '可淬神魂的无形天火，成丹双倍 +25%、炼器成色 +32%、淬炼成功率 +12%。',
+    upgradeStones: 1650,
+    upgradeHerbs: 880,
+    upgradeEssence: 40,
+    alchemyCritBonus: 0.25,
+    forgeQualityBonus: 0.32,
+    temperBonus: 0.12,
+  },
+  {
+    level: 5,
+    name: '混沌净世炎',
+    colorHex: '#B5332A',
+    description: '太初开天所诞绝世帝炎，成丹双倍 +36%（含三丹奇观）、炼器成色 +48%、淬炼成功率 +18%！',
+    upgradeStones: 3400,
+    upgradeHerbs: 1750,
+    upgradeEssence: 85,
+    alchemyCritBonus: 0.36,
+    forgeQualityBonus: 0.48,
+    temperBonus: 0.18,
+  },
+] as const;
+
+export const ROOT_UPGRADE_ORDER: RootGrade[] = ['伪灵根', '三灵根', '双灵根', '单灵根', '天灵根'];
 
 export const ARTIFACT_NAME_PREFIXES: Record<ArtifactRarity, string[]> = {
   黄阶: ['玄铁', '青木', '精钢', '素纹', '古铜'],
@@ -463,33 +590,211 @@ export const SPECIAL_DESTINIES: Record<SpecialDestinyId, SpecialDestinyConfig> =
   },
 };
 
-export const FORGE_TIERS = [
+export interface ForgeTierConfig {
+  id: ForgeTierId;
+  tierIndex: number;
+  name: string;
+  subtitle: string;
+  stones: number;
+  herbs: number;
+  essence: number;
+  minForgeLevel: number;
+  masteryExp: number;
+  description: string;
+}
+
+export const FORGE_TIERS: ForgeTierConfig[] = [
   {
-    id: 'standard' as const,
-    name: '黄玄铸炉',
-    subtitle: '常规开炉 · 黄阶 / 玄阶为主 · 偶出地阶',
-    stones: 90,
-    herbs: 28,
+    id: 'standard',
+    tierIndex: 1,
+    name: '一阶 · 凡火初炉',
+    subtitle: '黄阶 / 玄阶为主 · 偶出地阶 · 可熔炼攒精金',
+    stones: 80,
+    herbs: 25,
+    essence: 0,
     minForgeLevel: 1,
-    description: '以灵石引动地火锻造黄阶、玄阶法器，偶成地阶精品，适合快速武装外门与杂役弟子。',
+    masteryExp: 18,
+    description: '引凡火锻造黄阶、玄阶初器，快速武装杂役与外门，多余法器熔炼可积累「器魂精金」。',
   },
   {
-    id: 'refined' as const,
-    name: '地火精铸',
-    subtitle: '保底地阶 · 高概率出天阶神兵',
-    stones: 220,
-    herbs: 75,
+    id: 'spirit',
+    tierIndex: 2,
+    name: '二阶 · 青冥灵炉',
+    subtitle: '保底玄阶 · 较高概率出地阶 · 偶现天阶',
+    stones: 200,
+    herbs: 70,
+    essence: 1,
     minForgeLevel: 2,
-    description: '辅以百年灵草淬火铭纹，必成附带专属器技的地阶法器，更有几率直出天阶神兵！',
+    masteryExp: 34,
+    description: '掺入器魂精金淬火成形，必出玄阶以上法器，成色倾向良品与珍品。',
   },
   {
-    id: 'immortal' as const,
-    name: '天道炼神兵',
-    subtitle: '必出天阶 · 镇派级天道法则神兵',
-    stones: 460,
+    id: 'refined',
+    tierIndex: 3,
+    name: '三阶 · 地火精铸',
+    subtitle: '保底地阶 · 25%+ 出天阶神兵',
+    stones: 480,
     herbs: 150,
+    essence: 3,
     minForgeLevel: 3,
-    description: '引九天灵脉入炉锻造天阶法器，附带天阶法则神技，专为圣子、圣女与镇宗长老打造。',
+    masteryExp: 58,
+    description: '地脉玄火反复千锤百炼，必成附带专属器技的地阶宝器，并有可观几率直出天阶神兵！',
+  },
+  {
+    id: 'star',
+    tierIndex: 4,
+    name: '四阶 · 紫微星炉',
+    subtitle: '高概率天阶 · 保底珍品以上成色',
+    stones: 1080,
+    herbs: 340,
+    essence: 8,
+    minForgeLevel: 4,
+    masteryExp: 95,
+    description: '接引星辰灵辉入炉铭纹，过半概率直成天阶神兵，且成色必达珍品/绝品/神品！',
+  },
+  {
+    id: 'immortal',
+    tierIndex: 5,
+    name: '五阶 · 鸿蒙天道炉',
+    subtitle: '必出天阶 · 绝品 / 神品镇宗至宝',
+    stones: 2300,
+    herbs: 720,
+    essence: 18,
+    minForgeLevel: 5,
+    masteryExp: 155,
+    description: '以鸿蒙紫气与海量器魂精金铸炼，必出绝品或神品天阶神兵，自带天道法则神技！',
+  },
+];
+
+export interface PillRecipeConfig {
+  id: PillType;
+  tierIndex: number;
+  tierLabel: string;
+  name: string;
+  subtitle: string;
+  description: string;
+  stones: number;
+  herbs: number;
+  essence: number;
+  minAlchemyLevel: number;
+  masteryExp: number;
+  resourceKey: keyof SectResources;
+  accent: string;
+  canDirectFeed: boolean;
+}
+
+export const PILL_RECIPES: PillRecipeConfig[] = [
+  {
+    id: 'qi',
+    tierIndex: 1,
+    tierLabel: '一阶灵丹',
+    name: '聚气丹',
+    subtitle: '炼气筑基 · 日常增修',
+    description: '门人服下立得 +55×灵根倍率修为（受丹道品阶加成），忠心 +4。',
+    stones: 30,
+    herbs: 28,
+    essence: 0,
+    minAlchemyLevel: 1,
+    masteryExp: 14,
+    resourceKey: 'qiPills',
+    accent: '#267262',
+    canDirectFeed: true,
+  },
+  {
+    id: 'foundation',
+    tierIndex: 2,
+    tierLabel: '二阶破境丹',
+    name: '筑基破境丹',
+    subtitle: '护脉稳心 · 破境 +28%',
+    description: '门人突破筑基、金丹、元婴等大境时服用，破境成功率额外 +28%（随丹道品阶提高）。',
+    stones: 88,
+    herbs: 70,
+    essence: 0,
+    minAlchemyLevel: 1,
+    masteryExp: 24,
+    resourceKey: 'foundationPills',
+    accent: '#B58225',
+    canDirectFeed: false,
+  },
+  {
+    id: 'spiritCore',
+    tierIndex: 3,
+    tierLabel: '三阶真元丹',
+    name: '凝元金丹',
+    subtitle: '金丹元婴 · 暴涨修为',
+    description: '浓缩百草精元凝成金丹，服下立得 +240×灵根倍率修为与 +6 忠心，中后期冲境利器！',
+    stones: 185,
+    herbs: 150,
+    essence: 0,
+    minAlchemyLevel: 2,
+    masteryExp: 38,
+    resourceKey: 'spiritCorePills',
+    accent: '#1F6A5A',
+    canDirectFeed: true,
+  },
+  {
+    id: 'longevity',
+    tierIndex: 4,
+    tierLabel: '四阶续命丹',
+    name: '九转延寿丹',
+    subtitle: '逆天续命 · 寿元 +45年',
+    description: '为寿元告急的长老与核心弟子续命 +45 年、尽愈暗伤并 +8 忠心，稳固门派气运！',
+    stones: 220,
+    herbs: 175,
+    essence: 0,
+    minAlchemyLevel: 2,
+    masteryExp: 44,
+    resourceKey: 'longevityPills',
+    accent: '#B5332A',
+    canDirectFeed: true,
+  },
+  {
+    id: 'marrowWash',
+    tierIndex: 5,
+    tierLabel: '五阶改命丹',
+    name: '紫府洗髓丹',
+    subtitle: '伐毛洗髓 · 永久升阶灵根',
+    description: '逆天改命之宝丹！服用后永久提升弟子灵根一阶（伪→三→双→单→天灵根）；若已天灵根则永久根基战力 +55！',
+    stones: 520,
+    herbs: 420,
+    essence: 3,
+    minAlchemyLevel: 3,
+    masteryExp: 72,
+    resourceKey: 'marrowWashPills',
+    accent: '#7A3E9D',
+    canDirectFeed: true,
+  },
+  {
+    id: 'tribulation',
+    tierIndex: 6,
+    tierLabel: '六阶护道仙丹',
+    name: '渡劫护道仙丹',
+    subtitle: '破境 +48% 或反哺宗主 +180修为',
+    description: '弟子渡化神/渡劫大境时服用，成功率暴涨 +48%；亦可直接敬献宗主，令宗主修为精进 +180！',
+    stones: 860,
+    herbs: 680,
+    essence: 6,
+    minAlchemyLevel: 4,
+    masteryExp: 105,
+    resourceKey: 'tribulationPills',
+    accent: '#9A6B16',
+    canDirectFeed: true,
+  },
+  {
+    id: 'enlightenment',
+    tierIndex: 7,
+    tierLabel: '七阶太初圣丹',
+    name: '太初悟道圣丹',
+    subtitle: '修为 +750×灵根 · 根基+80 · 反哺宗主',
+    description: '蕴含太初道韵的镇派圣丹！弟子服下暴涨 +750×灵根修为、寿元 +30年、永久根基战力 +80，并反哺宗主修为 +240 与宗门声望 +40！',
+    stones: 1650,
+    herbs: 1300,
+    essence: 12,
+    minAlchemyLevel: 5,
+    masteryExp: 160,
+    resourceKey: 'enlightenmentPills',
+    accent: '#B5332A',
+    canDirectFeed: true,
   },
 ];
 
@@ -852,3 +1157,116 @@ export const PATRIARCH_REALM_CONFIG: Record<
     breakthroughNote: '已破虚空飞升上界，名垂仙史。',
   },
 };
+
+export const PEAK_IDS: PeakId[] = ['jian', 'dan', 'qi', 'ling'];
+
+export const PEAK_CONFIGS: Record<PeakId, PeakConfig> = {
+  jian: {
+    id: 'jian',
+    name: '青锋剑峰',
+    shortName: '剑峰',
+    motto: '一剑破万法，孤锋照云海',
+    preferredClass: 'sword',
+    colorHex: '#B5332A',
+    masterCultBonusPct: 0.38,
+    masterPowerBonusPct: 0.18,
+    masterBreakthroughBonus: 0.08,
+    discipleCultBonusPct: 0.1,
+    seasonalBonusLabel: '峰主坐镇：每季剑阵巡山灵石 +18',
+    description: '立于仙山绝壁之巅，主修剑道攻伐。历代峰主皆由长老年度演武大比脱颖而出。',
+  },
+  dan: {
+    id: 'dan',
+    name: '百草丹峰',
+    shortName: '丹峰',
+    motto: '炉纳天地火，药济苍生劫',
+    preferredClass: 'alchemy',
+    colorHex: '#1F6556',
+    masterCultBonusPct: 0.36,
+    masterPowerBonusPct: 0.14,
+    masterBreakthroughBonus: 0.1,
+    discipleCultBonusPct: 0.1,
+    seasonalBonusLabel: '峰主坐镇：每季灵田滋养灵草 +14',
+    description: '终年云雾缭绕药香四溢，执掌宗门百草丹道与续命丹方。',
+  },
+  qi: {
+    id: 'qi',
+    name: '天工器峰',
+    shortName: '器峰',
+    motto: '地火淬仙骨，百炼铸神兵',
+    preferredClass: 'guardian',
+    colorHex: '#9A6B16',
+    masterCultBonusPct: 0.35,
+    masterPowerBonusPct: 0.16,
+    masterBreakthroughBonus: 0.08,
+    discipleCultBonusPct: 0.1,
+    seasonalBonusLabel: '峰主坐镇：每季地火蕴养精金 +2',
+    description: '坐落火山地脉之上，主修锻器炼体之道，为全宗铸就镇派法宝。',
+  },
+  ling: {
+    id: 'ling',
+    name: '玄冥灵峰',
+    shortName: '灵峰',
+    motto: '星阵演天机，灵符镇八荒',
+    preferredClass: 'talisman',
+    colorHex: '#4A3E82',
+    masterCultBonusPct: 0.4,
+    masterPowerBonusPct: 0.15,
+    masterBreakthroughBonus: 0.09,
+    discipleCultBonusPct: 0.1,
+    seasonalBonusLabel: '峰主坐镇：每季星阵扬名声望 +15',
+    description: '隐于九霄星阵之中，精研阵法符箓与天机推演，峰主修炼感悟最为迅猛。',
+  },
+};
+
+export const INITIAL_PEAK_RELATIONS: PeakRelation[] = [
+  {
+    key: 'dan:jian',
+    peakA: 'jian',
+    peakB: 'dan',
+    affinity: -18,
+    loreTitle: '断情剑与续命丹',
+    recentDrama: '昔年剑峰前辈斩情证道负了丹峰奇女，丹峰至今常扣留剑峰疗伤灵丹，两脉爱恨交织。',
+  },
+  {
+    key: 'jian:qi',
+    peakA: 'jian',
+    peakB: 'qi',
+    affinity: 16,
+    loreTitle: '铸剑同源之契',
+    recentDrama: '剑峰求绝世飞剑、器峰借剑意开锋，虽偶因灵矿分赃争吵，终究唇齿相依。',
+  },
+  {
+    key: 'jian:ling',
+    peakA: 'jian',
+    peakB: 'ling',
+    affinity: -28,
+    loreTitle: '剑道与玄阵之争',
+    recentDrama: '剑峰嗤灵峰花哨诡谲，灵峰讥剑峰有勇无谋，历届长老大比交手最是惨烈。',
+  },
+  {
+    key: 'dan:qi',
+    peakA: 'dan',
+    peakB: 'qi',
+    affinity: -15,
+    loreTitle: '地火灵脉争夺',
+    recentDrama: '丹炉与器炉共用山腹地脉真火，每逢开炉炼宝常因争抢地火起口角。',
+  },
+  {
+    key: 'dan:ling',
+    peakA: 'dan',
+    peakB: 'ling',
+    affinity: 26,
+    loreTitle: '药香月下佳缘',
+    recentDrama: '两峰素来雅致相投，常于灵泉畔共参丹阵合道，门下弟子暗生情愫者甚众。',
+  },
+  {
+    key: 'ling:qi',
+    peakA: 'qi',
+    peakB: 'ling',
+    affinity: -8,
+    loreTitle: '器纹铭刻旧怨',
+    recentDrama: '器峰嫌灵峰符纹过于繁琐拖慢工期，灵峰怨器峰不懂阵理毁了灵材。',
+  },
+];
+

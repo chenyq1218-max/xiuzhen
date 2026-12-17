@@ -213,10 +213,25 @@ export function PatriarchAscensionModal({
 
             <dl className="space-y-2 text-xs sm:text-sm tabular-nums">
               <div className="flex items-center justify-between gap-2">
-                <dt className="text-[#595146]">气运公式</dt>
+                <dt className="text-[#595146]">基础气运公式</dt>
                 <dd className="font-mono text-[#1E1B16] text-right">
                   忠诚度({luck.avgLoyalty}) × 弟子数({luck.discipleCount}) × 品阶系数(×{luck.rankCoeff.toFixed(1)}) ={' '}
                   <strong>{luck.baseLuck}</strong>
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[#595146]">诸峰关系气运共振（{luck.peakHarmonyLabel}）</dt>
+                <dd
+                  className={`font-mono font-semibold text-right ${
+                    luck.peakHarmonyCoeff > 1
+                      ? 'text-[#1F6556]'
+                      : luck.peakHarmonyCoeff < 1
+                        ? 'text-[#B5332A]'
+                        : 'text-[#9A6B16]'
+                  }`}
+                >
+                  ×{luck.peakHarmonyCoeff.toFixed(2)}（
+                  {luck.peakLuckDelta >= 0 ? `+${luck.peakLuckDelta}` : luck.peakLuckDelta}）
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2">
